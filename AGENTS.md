@@ -1,0 +1,82 @@
+# AGENTS.md
+
+Notes for coding agents (and people) working on hermes-homebridge. Read `README.md` for what
+the plugin does and `PLAN.md` for what is next.
+
+## What this is
+
+A Hermes Agent plugin that reads and controls Homebridge accessories through the Homebridge UI
+(homebridge-config-ui-x) REST API. Python standard library only.
+
+| File | Role |
+|---|---|
+| `__init__.py` | `register(ctx)`: tools, the `/homebridge` command, the bundled skill |
+| `client.py` | HTTP client: login (password or no-auth), token reuse, TLS, error messages |
+| `tools.py` | Settings, shaping of API data, names and rooms, tool handlers, `/homebridge` |
+| `schemas.py` | Tool schemas, the text the model sees |
+| `plugin.yaml` | Manifest: version, tools, env, settings schema |
+| `skills/homebridge/SKILL.md` | How the agent should use the tools, characteristic values |
+| `tests/fake_homebridge.py` | Fake Homebridge UI API, mirrors homebridge-config-ui-x 5.29 |
+| `tests/test_plugin.py` | Behaviour tests against the fake |
+| `tests/tls/` | Throwaway self-signed certificate for `localhost`, tests only |
+| `PLAN.md` | Roadmap |
+
+## Commands
+
+```bash
+python -m pytest -q             # needs pytest, nothing else
+hermes plugins validate .       # needs a hermes CLI
+hermes plugins doctor . --ci
+```
+
+Without a hermes CLI, run the last two from a throwaway hermes-agent checkout with a temporary
+`HERMES_HOME`. Run them whenever `plugin.yaml` or `register()` changes.
+
+## Workflow
+
+- One branch and one pull request per change. Never commit to `main`.
+- Semantic commit messages and PR titles: `feat:`, `fix:`, `docs:`, `chore:`, `test:`.
+- Bump `version` in `plugin.yaml` in each PR that changes behaviour: minor for `feat`, patch
+  for `fix`.
+- Update `README.md`, the skill and `PLAN.md` in the same PR as the behaviour they describe.
+- PR body: what changes, then how it was verified. Say plainly what was not tested live.
+- After a code change, an installed plugin only picks it up after a gateway restart. A new
+  chat session is not enough.
+
+## No personal data
+
+Nothing from a real installation goes into code, tests, docs, commits or PR text: no IP
+addresses, hostnames, bridge names or MACs, accessory or room names, people's names, or values
+copied from real devices. Use the made-up examples already in the repo:
+
+- URL `http://192.168.1.50:8581`, bridge `Homebridge 1A2B`, MAC `0E:11:22:33:44:55`
+- rooms `Lounge` and `Study`, accessories `Living Room Lamp`, `Kitchen Lamp`, `Den TV`
+
+Before each commit, read the staged diff with this in mind. When describing a live check,
+say what kind of setup it was (Homebridge and UI versions, plugin type), not whose.
+
+## Rules for the code
+
+- Ground every assumption about Homebridge in source: homebridge-config-ui-x, hap-client and
+  HAP-NodeJS at the versions in the README. Note the file in a comment or the PR when it
+  matters. Do not guess value meanings; HAP-NodeJS `CharacteristicDefinitions.ts` has them.
+- When the plugin starts relying on more API behaviour, teach `tests/fake_homebridge.py` the
+  same behaviour first, copied from the UI source, then test against it.
+- Tool handlers return a JSON string and never raise into the agent loop. Expected problems
+  become `{"error": ...}` with a hint at the fix (which setting, which command).
+- Settings and secrets are read on every call through `Settings`, so config changes apply
+  without a restart. Secrets come from `HOMEBRIDGE_USERNAME` / `HOMEBRIDGE_PASSWORD` only;
+  never log or return them.
+- Report Homebridge's view honestly: read-backs can be stale, `fault: true` means values may be
+  old, and HomeKit "No Response" is not visible through this API.
+- Keep the unlock/open/disarm guard (`_UNSECURE_WRITES`) on every write path, including any
+  future batch or scene path.
+- Output is read by a model: leave out noise (see `_INTERNAL_*`, `_LIST_SKIP`, hidden service
+  types), keep field names stable, report booleans as true/false.
+- Optional extras (rooms, UI names) must not break the basics. If the layout request fails,
+  listing and switching still work.
+
+## Writing style for docs and the skill
+
+Plain words and short sentences. No em dashes. Say what the user or agent should do, and say
+what is not known instead of guessing.
