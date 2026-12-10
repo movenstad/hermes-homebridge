@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import ssl
 import threading
 from typing import Any, Callable, Optional
 
@@ -89,12 +90,13 @@ class Settings:
         return default if value is None else value
 
     @property
+    def configured_url(self) -> str:
+        """The URL the user set, or empty when falling back to the default."""
+        return str(self._config("url", "") or "").strip() or (_get_secret(URL_ENV) or "").strip()
+
+    @property
     def url(self) -> str:
-        return (
-            str(self._config("url", "") or "").strip()
-            or (_get_secret(URL_ENV) or "").strip()
-            or DEFAULT_URL
-        )
+        return self.configured_url or DEFAULT_URL
 
     @property
     def username(self) -> str:
@@ -112,6 +114,18 @@ class Settings:
         return bool(value)
 
     @property
+    def verify_ssl(self) -> bool:
+        value = self._config("verify_ssl", True)
+        if isinstance(value, str):
+            return value.strip().lower() not in {"0", "false", "no", "off"}
+        return bool(value)
+
+    @property
+    def ca_file(self) -> str:
+        value = str(self._config("ca_file", "") or "").strip()
+        return os.path.expanduser(value) if value else ""
+
+    @property
     def timeout(self) -> float:
         try:
             return max(3.0, float(self._config("timeout_seconds", 25)))
@@ -123,23 +137,42 @@ _clients: dict[str, HomebridgeClient] = {}
 _clients_lock = threading.Lock()
 
 
+def ssl_context(settings: Settings) -> Optional[ssl.SSLContext]:
+    """None means the system defaults (verify against the system CAs)."""
+    if not settings.verify_ssl:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+    if settings.ca_file:
+        try:
+            return ssl.create_default_context(cafile=settings.ca_file)
+        except (OSError, ssl.SSLError) as exc:
+            raise HomebridgeError(
+                f"Could not load the certificate in ca_file ({settings.ca_file}): {exc}"
+            ) from None
+    return None
+
+
 def get_client(settings: Settings) -> HomebridgeClient:
-    """One client per (url, user, password), so the login token is reused across calls."""
+    """One client per connection setup, so the login token is reused across calls."""
     url, user, password = settings.url, settings.username, settings.password
-    key = hashlib.sha256("\0".join((url, user, password)).encode()).hexdigest()
+    tls = f"{settings.verify_ssl}|{settings.ca_file}"
+    key = hashlib.sha256("\0".join((url, user, password, tls)).encode()).hexdigest()
     with _clients_lock:
         client = _clients.get(key)
         if client is None:
-            client = HomebridgeClient(url, user, password)
+            client = HomebridgeClient(url, user, password, ssl_context=ssl_context(settings))
             _clients[key] = client
         client.timeout = settings.timeout
         return client
 
 
-def credentials_present(settings: Optional[Settings] = None) -> bool:
+def is_configured(settings: Optional[Settings] = None) -> bool:
+    """Credentials, or at least a URL: a UI without authentication needs no credentials."""
     settings = settings or Settings()
     try:
-        return bool(settings.username and settings.password)
+        return bool(settings.username and settings.password) or bool(settings.configured_url)
     except Exception:
         return False
 
@@ -563,10 +596,11 @@ def slash_command(settings: Settings, raw_args: str) -> str:
     """/homebridge         -> every accessory, one line each, grouped by room if there are rooms
     /homebridge <name>  -> accessories whose name, type or room matches
     """
-    if not credentials_present(settings):
+    if not is_configured(settings):
         return (
             "Homebridge is not configured. Add HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD "
-            "to ~/.hermes/.env, then try again."
+            "to ~/.hermes/.env (or, for a UI without authentication, only set "
+            "plugins.entries.hermes-homebridge.settings.url), then try again."
         )
     query = (raw_args or "").strip()
     try:

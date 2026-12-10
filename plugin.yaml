@@ -1,5 +1,5 @@
 name: hermes-homebridge
-version: 0.2.1
+version: 0.3.0
 manifest_version: 2
 api_version: 1
 description: "Control Homebridge (HomeKit) accessories from Hermes: list, read and set lights, switches, sensors, thermostats and more through the Homebridge UI API."
@@ -12,9 +12,9 @@ provides_tools:
   - hb_set
 requires_env:
   - name: HOMEBRIDGE_USERNAME
-    description: "Homebridge UI user for Hermes (a non-admin user without 2FA is enough)"
+    description: "Homebridge UI user for Hermes (a non-admin user without 2FA is enough). Leave empty if the UI runs without authentication."
   - name: HOMEBRIDGE_PASSWORD
-    description: "Password for that Homebridge UI user"
+    description: "Password for that Homebridge UI user. Leave empty if the UI runs without authentication."
     secret: true
 config_schema:
   url:
@@ -27,6 +27,16 @@ config_schema:
     default: false
     label: "Allow unlock, open and disarm"
     description: "Lets the agent unlock locks, open garage doors and disarm security systems. Locking and closing always work."
+  verify_ssl:
+    type: bool
+    default: true
+    label: "Verify HTTPS certificate"
+    description: "Turn off to accept any certificate, such as the UI's self-signed one, without checking it."
+  ca_file:
+    type: str
+    default: ""
+    label: "Trusted certificate file"
+    description: "PEM certificate to trust for an https URL, for example a copy of ssl-certs/certificate.pem from the Homebridge storage folder."
   timeout_seconds:
     type: int
     default: 25

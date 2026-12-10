@@ -12,7 +12,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).parent))
 
-from fake_homebridge import PASSWORD, USERNAME, FakeHomebridge, layout_entry  # noqa: E402
+from fake_homebridge import (  # noqa: E402
+    OTP_USERNAME, PASSWORD, TLS_CERT, USERNAME, FakeHomebridge, layout_entry,
+)
 
 
 def _load_plugin():
@@ -81,12 +83,16 @@ def test_register_exposes_tools_command_skill(hb):
         assert f"- {name}" in manifest
 
 
-def test_check_fn_follows_credentials(hb, monkeypatch):
+def test_check_fn_needs_credentials_or_url(hb, monkeypatch):
     _, ctx = hb
     check = ctx.tools["hb_set"][1]
     assert check() is True
     monkeypatch.delenv("HOMEBRIDGE_PASSWORD")
+    assert check() is True  # a URL alone may be a UI without authentication
+    ctx.config["url"] = ""
     assert check() is False
+    monkeypatch.setenv("HOMEBRIDGE_URL", "http://192.168.1.50:8581")
+    assert check() is True
 
 
 def test_list_and_filter(hb):
@@ -323,6 +329,96 @@ def test_name_based_id_mismatch_does_not_fall_back():
               {"name": "Study", "services": [{"name": "Lamp", "uniqueId": "u1", "nameBasedUniqueId": "n2"}]}]
     assert tools.assign_rooms(layout, [service]) == ["Lounge", "Study"]
     assert service[tools.ROOM_KEY] == "Lounge"
+
+
+@pytest.fixture()
+def server(monkeypatch):
+    """Start a FakeHomebridge with options; returns (fake, ctx) with plugin registered."""
+    started = []
+
+    def start(config=None, **fake_opts):
+        fake = FakeHomebridge(**fake_opts).start()
+        started.append(fake)
+        tools._clients.clear()
+        ctx = FakeCtx({"url": fake.url, "timeout_seconds": 5, **(config or {})})
+        plugin.register(ctx)
+        return fake, ctx
+
+    monkeypatch.setenv("HOMEBRIDGE_USERNAME", USERNAME)
+    monkeypatch.setenv("HOMEBRIDGE_PASSWORD", PASSWORD)
+    monkeypatch.delenv("HOMEBRIDGE_URL", raising=False)
+    yield start
+    for fake in started:
+        fake.stop()
+
+
+def test_https_self_signed_rejected_with_hint(server):
+    _, ctx = server(tls=True)
+    out = call(ctx, "hb_list_accessories")
+    assert "not trusted" in out["error"] and "ca_file" in out["error"] and "verify_ssl" in out["error"]
+
+
+def test_https_without_verification(server):
+    _, ctx = server(tls=True, config={"verify_ssl": False})
+    assert call(ctx, "hb_list_accessories")["count"] == 5
+    ctx.config["verify_ssl"] = "false"  # string from hermes config set works too
+    tools._clients.clear()
+    assert call(ctx, "hb_list_accessories")["count"] == 5
+
+
+def test_https_with_ca_file(server):
+    fake, ctx = server(tls=True, config={"ca_file": str(TLS_CERT)})
+    # the certificate only names localhost, like the UI's default self-signed one
+    out = call(ctx, "hb_list_accessories")
+    assert "does not name this host" in out["error"] and "selfSignedHostnames" in out["error"]
+    ctx.config["url"] = f"https://localhost:{fake.port}"
+    assert call(ctx, "hb_list_accessories")["count"] == 5
+
+
+def test_missing_ca_file(server):
+    _, ctx = server(tls=True, config={"ca_file": "/nonexistent/cert.pem"})
+    out = call(ctx, "hb_list_accessories")
+    assert "Could not load the certificate in ca_file" in out["error"]
+    assert "Could not load the certificate" in ctx.commands["homebridge"]("")
+
+
+def test_https_url_for_plain_http_server(server):
+    fake, ctx = server()
+    ctx.config["url"] = f"https://127.0.0.1:{fake.port}"
+    out = call(ctx, "hb_list_accessories")
+    assert "plain HTTP" in out["error"]
+
+
+def test_ui_without_authentication(server, monkeypatch):
+    monkeypatch.delenv("HOMEBRIDGE_USERNAME")
+    monkeypatch.delenv("HOMEBRIDGE_PASSWORD")
+    fake, ctx = server(auth="none")
+    assert ctx.tools["hb_list_accessories"][1]() is True
+    assert call(ctx, "hb_list_accessories")["count"] == 5
+    assert ("POST", "/api/auth/noauth") in fake.requests
+    assert not any(p == "/api/auth/login" for _, p in fake.requests)
+
+
+def test_no_credentials_but_ui_needs_login(server, monkeypatch):
+    monkeypatch.delenv("HOMEBRIDGE_USERNAME")
+    monkeypatch.delenv("HOMEBRIDGE_PASSWORD")
+    _, ctx = server()
+    out = call(ctx, "hb_list_accessories")
+    assert "requires a login" in out["error"]
+
+
+def test_only_one_credential_set(server, monkeypatch):
+    monkeypatch.delenv("HOMEBRIDGE_PASSWORD")
+    _, ctx = server(auth="none")
+    out = call(ctx, "hb_list_accessories")
+    assert "Only one of HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD" in out["error"]
+
+
+def test_user_with_2fa(server, monkeypatch):
+    monkeypatch.setenv("HOMEBRIDGE_USERNAME", OTP_USERNAME)
+    _, ctx = server()
+    out = call(ctx, "hb_list_accessories")
+    assert "two-factor" in out["error"] and "without 2FA" in out["error"]
 
 
 def test_url_normalisation():
