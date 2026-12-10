@@ -57,7 +57,7 @@ The installer asks for `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` and store
 not resolve on the Hermes host:
 
 ```bash
-hermes config set plugins.entries.hermes-homebridge.settings.url http://192.168.1.77:8581
+hermes config set plugins.entries.hermes-homebridge.settings.url http://192.168.1.50:8581
 ```
 
 Restart the gateway (or start a new session) and try `/homebridge`.

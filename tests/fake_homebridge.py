@@ -34,7 +34,7 @@ def _char(aid, iid, typ, value, fmt, perms, **extra):
 
 
 def _service(aid, iid, typ, human, name, chars):
-    instance = {"name": "Homebridge 427E", "displayName": "Homebridge 427E", "ipAddress": "127.0.0.1",
+    instance = {"name": "Homebridge 1A2B", "displayName": "Homebridge 1A2B", "ipAddress": "127.0.0.1",
                 "port": 51826, "username": "0E:11:22:33:44:55", "connectionFailedCount": 0,
                 "configurationNumber": "3"}
     for c in chars:
