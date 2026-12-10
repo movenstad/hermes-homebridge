@@ -73,12 +73,23 @@ def initial_services():
     rw = ["pr", "pw", "ev"]
     ro = ["pr", "ev"]
     return [
+        # the bridge's own service, hidden by the UI
+        _service(1, 8, "ProtocolInformation", "Protocol Information", "Homebridge 1A2B", [
+            _char(1, 9, "Version", "1.1.0", "string", ["pr"]),
+        ]),
+        # homebridge-hue style: a relative dimmer and the Hue API path
         _service(2, 10, "Lightbulb", "Lightbulb", "Living Room Lamp", [
             _char(2, 11, "On", False, "bool", rw),
             _char(2, 12, "Brightness", 40, "int", rw, unit="percentage", minValue=0, maxValue=100, minStep=1),
+            _char(2, 13, "BrightnessChange", 0, "int", rw, minValue=-20, maxValue=20),
+            _char(2, 14, "Resource", "/lights/1", "string", ["pr"]),
         ]),
+        # adaptive lighting plumbing, as on Hue and Wiz bulbs
         _service(3, 10, "Lightbulb", "Lightbulb", "Kitchen Lamp", [
             _char(3, 11, "On", True, "bool", rw),
+            _char(3, 12, "SupportedCharacteristicValueTransitionConfiguration", "AQMBAQE=", "tlv8", ["pr"]),
+            _char(3, 13, "CharacteristicValueTransitionControl", "", "tlv8", ["pr", "pw"]),
+            _char(3, 14, "CharacteristicValueActiveTransitionCount", 0, "uint8", ["pr", "ev"]),
         ]),
         _service(4, 10, "TemperatureSensor", "Temperature Sensor", "Office Temperature", [
             _char(4, 11, "CurrentTemperature", 21.5, "float", ro, unit="celsius", minValue=-270, maxValue=100),

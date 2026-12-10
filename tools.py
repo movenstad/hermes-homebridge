@@ -44,6 +44,23 @@ NO_ROOMS = (
 # Values that only describe the service, not its state.
 _SKIP_VALUES = {"Name", "ConfiguredName", "Identify"}
 
+# Services the UI's Accessories page hides too (hiddenTypes in its accessories.service.ts),
+# minus InputSource, whose names the agent needs to switch TV inputs.
+_HIDDEN_SERVICE_TYPES = {
+    "ProtocolInformation", "LockManagement", "CameraRTPStreamManagement",
+    "NFCAccess", "BridgedNode", "History",
+}
+
+# HAP plumbing with no meaning to a person: binary TLV blobs (transition setup, camera and
+# NFC config) and the transition counter that goes with them. Hidden everywhere.
+_INTERNAL_FORMATS = {"tlv8", "data"}
+_INTERNAL_TYPES = {"CharacteristicValueActiveTransitionCount"}
+
+# Left out of listings only, still shown by hb_get_accessory. homebridge-hue adds both:
+# Resource is the bridge's own path (/lights/1), BrightnessChange a relative dimmer that
+# always reads 0.
+_LIST_SKIP = {"Resource", "BrightnessChange"}
+
 
 # ------------------------------------------------------------------ settings
 
@@ -150,7 +167,12 @@ def _norm(fmt: Any, value: Any) -> Any:
     return value
 
 
+def _internal(typ: Any, fmt: Any) -> bool:
+    return typ in _SKIP_VALUES or typ in _INTERNAL_TYPES or fmt in _INTERNAL_FORMATS
+
+
 def _values(service: dict) -> dict:
+    """Current state for listings: no plumbing, no listing-only noise."""
     out = {}
     formats = _formats(service)
     values = service.get("values")
@@ -163,8 +185,9 @@ def _values(service: dict) -> dict:
             if c.get("canRead")
         )
     for key, value in items:
-        if key and key not in _SKIP_VALUES and value is not None:
-            out[key] = _norm(formats.get(key), value)
+        if not key or value is None or key in _LIST_SKIP or _internal(key, formats.get(key)):
+            continue
+        out[key] = _norm(formats.get(key), value)
     return out
 
 
@@ -173,7 +196,7 @@ def summarize(service: dict) -> dict:
     writable = [
         c.get("type")
         for c in service.get("serviceCharacteristics") or []
-        if c.get("canWrite") and c.get("type") not in _SKIP_VALUES
+        if c.get("canWrite") and not _internal(c.get("type"), c.get("format"))
     ]
     row = {
         "id": service.get("uniqueId"),
@@ -195,7 +218,7 @@ def detail(service: dict) -> dict:
     """Long form for one accessory: every characteristic with its limits."""
     chars = []
     for c in service.get("serviceCharacteristics") or []:
-        if c.get("type") in _SKIP_VALUES:
+        if _internal(c.get("type"), c.get("format")):
             continue
         entry = {
             "type": c.get("type"),
@@ -236,6 +259,7 @@ def _visible(services: list) -> list:
     return [
         s for s in services
         if isinstance(s, dict) and not s.get("hidden") and s.get("uniqueId")
+        and s.get("type") not in _HIDDEN_SERVICE_TYPES
     ]
 
 
@@ -476,7 +500,9 @@ def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
                 else:
                     return _ok({
                         "error": f"{service.get('serviceName')} has no writable '{characteristic}'.",
-                        "writable": sorted(t for t in writable if t),
+                        "writable": sorted(
+                            t for t, c in writable.items() if t and not _internal(t, c.get("format"))
+                        ),
                     })
             if _is_unsecure(characteristic, value) and not settings.allow_unsecure:
                 return _ok({

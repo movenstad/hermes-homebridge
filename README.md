@@ -60,7 +60,14 @@ not resolve on the Hermes host:
 hermes config set plugins.entries.hermes-homebridge.settings.url http://192.168.1.77:8581
 ```
 
-Restart the gateway (or start a new session) and try `/homebridge`.
+Restart the gateway (`systemctl --user restart hermes-gateway`) and try `/homebridge`. The
+same goes for updates: the gateway keeps the old plugin code loaded until it restarts, and a
+new session is not enough.
+
+The tools leave out HAP plumbing: services the Homebridge UI hides too (Protocol Information,
+camera stream management and the like), binary `tlv8` characteristics such as the adaptive
+lighting transition setup, and homebridge-hue's `Resource` and `BrightnessChange`.
+`hb_get_accessory` still shows the last two.
 
 ## Settings
 
