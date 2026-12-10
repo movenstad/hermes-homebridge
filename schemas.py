@@ -5,7 +5,8 @@ HB_LIST_ACCESSORIES = {
     "description": (
         "List the smart home accessories exposed by the user's Homebridge server (HomeKit "
         "accessories: lights, switches, outlets, sensors, thermostats, locks, fans, blinds). "
-        "Each row has the accessory id, name, type, room, current values (On, Brightness, "
+        "Each row has the accessory id, name (plus other_names: the Apple Home or Homebridge UI "
+        "name, when those differ), type, room, current values (On, Brightness, "
         "CurrentTemperature, ...) and the characteristics that can be set. The answer lists the "
         "room names under 'rooms' when rooms are set up. Use it to answer 'what is on', 'what is "
         "the temperature', 'which lights are on in the office', or to find the name or id "
@@ -17,7 +18,7 @@ HB_LIST_ACCESSORIES = {
             "query": {
                 "type": "string",
                 "description": (
-                    "Optional filter on name, type, room or bridge, case-insensitive, all words "
+                    "Optional filter on any name, type, room or bridge, case-insensitive, all words "
                     "must match (for example 'office lights', 'lightbulb', 'temperature sensor')."
                 ),
             },
@@ -69,8 +70,8 @@ HB_SET = {
             "accessory": {
                 "type": "string",
                 "description": (
-                    "Accessory id from hb_list_accessories, or its name. A room word can narrow "
-                    "a name ('office lamp')."
+                    "Accessory id from hb_list_accessories, or any of its names (name or "
+                    "other_names). A room word can narrow a name ('office lamp')."
                 ),
             },
             "characteristic": {

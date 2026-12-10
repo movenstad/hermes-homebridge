@@ -322,12 +322,54 @@ def test_layout_failure_only_loses_rooms(hb):
     assert out["count"] == 5 and "rooms" not in out
 
 
+def test_configured_name_from_apple_home(hb):
+    fake, ctx = hb
+    out = call(ctx, "hb_list_accessories", query="upstairs")
+    assert [a["name"] for a in out["accessories"]] == ["Hallway Thermostat"]
+    assert out["accessories"][0]["other_names"] == ["Upstairs Heat"]
+    assert "ConfiguredName" not in out["accessories"][0]["values"]
+    fake.requests.clear()
+    out = call(ctx, "hb_set", accessory="upstairs heat", characteristic="TargetTemperature", value=21)
+    assert out["success"] and out["accessory"] == "Hallway Thermostat"
+    # an exact name needs no layout request
+    assert ("GET", "/api/accessories/layout") not in fake.requests
+    assert call(ctx, "hb_get_accessory", accessory="Upstairs Heat")["other_names"] == ["Upstairs Heat"]
+    assert "Hallway Thermostat (Thermostat) [also: Upstairs Heat]:" in ctx.commands["homebridge"]("hallway")
+
+
+def test_ui_custom_name_without_rooms(hb):
+    """A rename in the UI saves a layout with only the default room: names count, rooms do not."""
+    fake, ctx = hb
+    lamp = next(s for s in fake.services if s["serviceName"] == "Living Room Lamp")
+    fake.layouts[USERNAME] = [{"name": "Default Room", "isDefault": True, "services": [
+        layout_entry(lamp, customName="Reading Lamp"),
+    ]}]
+    out = call(ctx, "hb_list_accessories")
+    assert "rooms" not in out and all("room" not in a for a in out["accessories"])
+    row = next(a for a in out["accessories"] if a["name"] == "Living Room Lamp")
+    assert row["other_names"] == ["Reading Lamp"]
+    out = call(ctx, "hb_set", accessory="reading lamp", characteristic="On", value=True)
+    assert out["success"] and out["accessory"] == "Living Room Lamp"
+    assert call(ctx, "hb_get_accessory", accessory="Reading Lamp")["other_names"] == ["Reading Lamp"]
+    text = ctx.commands["homebridge"]("")
+    assert "Default Room:" not in text and "Living Room Lamp (Lightbulb) [also: Reading Lamp]" in text
+    assert call(ctx, "hb_list_accessories", room="Default Room")["error"].startswith("No rooms are set up")
+
+
+def test_other_names_skip_duplicates():
+    service = {"serviceName": "Desk Lamp", "values": {"ConfiguredName": "desk lamp"},
+               tools.CUSTOM_NAME_KEY: "Desk Lamp"}
+    assert tools.other_names(service) == []
+    service = {"serviceName": "TV", "values": {"ConfiguredName": "Den TV"}, tools.CUSTOM_NAME_KEY: "den tv"}
+    assert tools.other_names(service) == ["Den TV"]
+
+
 def test_name_based_id_mismatch_does_not_fall_back():
     """Like the UI: when both sides have nameBasedUniqueId, it alone decides."""
     service = {"uniqueId": "u1", "nameBasedUniqueId": "n1", "serviceName": "Lamp"}
     layout = [{"name": "Lounge", "isDefault": True, "services": []},
               {"name": "Study", "services": [{"name": "Lamp", "uniqueId": "u1", "nameBasedUniqueId": "n2"}]}]
-    assert tools.assign_rooms(layout, [service]) == ["Lounge", "Study"]
+    assert tools.apply_layout(layout, [service]) == ["Lounge", "Study"]
     assert service[tools.ROOM_KEY] == "Lounge"
 
 
