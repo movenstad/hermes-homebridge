@@ -95,7 +95,7 @@ def test_list_and_filter(hb):
     assert out["count"] == 5
     lamp = next(a for a in out["accessories"] if a["name"] == "Living Room Lamp")
     assert lamp["values"] == {"On": False, "Brightness": 40}
-    assert lamp["writable"] == ["On", "Brightness"]
+    assert lamp["writable"] == ["On", "Brightness", "BrightnessChange"]
     out = call(ctx, "hb_list_accessories", query="lamp")
     assert {a["name"] for a in out["accessories"]} == {"Living Room Lamp", "Kitchen Lamp"}
     assert fake.logins == 1  # token reused across calls
@@ -162,6 +162,25 @@ def test_bools_reported_as_booleans(hb):
     out = call(ctx, "hb_list_accessories", query="living")
     assert out["accessories"][0]["values"]["Brightness"] == 40
     assert "On off" in ctx.commands["homebridge"]("living")
+
+
+def test_plumbing_hidden(hb):
+    fake, ctx = hb
+    out = call(ctx, "hb_list_accessories")
+    assert out["count"] == 5
+    assert "Protocol Information" not in {a["type"] for a in out["accessories"]}
+    kitchen = next(a for a in out["accessories"] if a["name"] == "Kitchen Lamp")
+    assert kitchen["values"] == {"On": True} and kitchen["writable"] == ["On"]
+    # listing-only noise is still there in the full read, plumbing is not
+    detail = call(ctx, "hb_get_accessory", accessory="Living Room Lamp")
+    assert {c["type"] for c in detail["characteristics"]} == {"On", "Brightness", "BrightnessChange", "Resource"}
+    detail = call(ctx, "hb_get_accessory", accessory="Kitchen Lamp")
+    assert [c["type"] for c in detail["characteristics"]] == ["On"]
+    text = ctx.commands["homebridge"]("")
+    assert "Transition" not in text and "Resource" not in text and "Protocol" not in text
+    # BrightnessChange is only left out of listed values, so it can still be set
+    out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="BrightnessChange", value=5)
+    assert out["success"]
 
 
 def test_get_accessory_detail(hb):
