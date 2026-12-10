@@ -116,8 +116,16 @@ class HomebridgeClient:
         except urllib.error.HTTPError as exc:
             raise HomebridgeError(_error_message(exc), status=exc.code) from None
         except urllib.error.URLError as exc:
+            hint = ""
+            host = urllib.parse.urlsplit(self.base_url).hostname or ""
+            reason = str(exc.reason).lower()
+            if host.endswith(".local") and ("name resolution" in reason or "not known" in reason):
+                hint = (
+                    " This machine cannot resolve .local (mDNS) names. Use the Pi's IP: hermes config set "
+                    "plugins.entries.hermes-homebridge.settings.url http://<ip>:8581"
+                )
             raise HomebridgeError(
-                f"Could not reach Homebridge at {self.base_url}: {exc.reason}"
+                f"Could not reach Homebridge at {self.base_url}: {exc.reason}.{hint}"
             ) from None
         except (TimeoutError, OSError) as exc:
             raise HomebridgeError(f"Could not reach Homebridge at {self.base_url}: {exc}") from None

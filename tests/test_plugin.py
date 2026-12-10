@@ -177,6 +177,15 @@ def test_unreachable_server(hb):
     assert "Could not reach Homebridge" in out["error"]
 
 
+def test_unresolvable_local_name_suggests_ip(hb):
+    _, ctx = hb
+    ctx.config["url"] = "http://no-such-host-hermes-test.local:8581"
+    ctx.config["timeout_seconds"] = 3
+    out = call(ctx, "hb_list_accessories")
+    assert "Could not reach Homebridge" in out["error"]
+    assert "Use the Pi's IP" in out["error"]
+
+
 def test_slash_command(hb):
     _, ctx = hb
     text = ctx.commands["homebridge"]("thermostat")
