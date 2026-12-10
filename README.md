@@ -11,10 +11,10 @@ Standard library only. No extra Python packages.
 | Piece | Name | Does |
 |---|---|---|
 | Tool | `hb_list_accessories` | Lists accessories with room, current values and what can be set. Optional name or room filter. |
-| Tool | `hb_get_accessory` | Reads one accessory live, with min, max, step and valid values. |
+| Tool | `hb_get_accessory` | Reads one accessory live, with min, max, step and valid values. For a TV, also its inputs and speaker. |
 | Tool | `hb_set` | Sets one characteristic (`On`, `Brightness`, `TargetTemperature`, ...). Takes a name or an id. |
 | Command | `/homebridge [filter]` | Quick status list in chat, grouped by room, without a model call. |
-| Skill | `hermes-homebridge:homebridge` | Characteristic names and values, so the agent does not guess. |
+| Skill | `hermes-homebridge:homebridge` | Characteristic names and values for lights, climate, blinds, locks, valves and TVs, checked against HAP-NodeJS, so the agent does not guess. |
 
 The tools are in the `homebridge` toolset and only show up once credentials are set.
 

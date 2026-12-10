@@ -318,6 +318,49 @@ def detail(service: dict) -> dict:
     return out
 
 
+def _int_or_none(value: Any) -> Optional[int]:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def tv_parts(tv: dict, services: list) -> dict:
+    """The inputs and speaker of a Television: services on the same accessory and bridge.
+
+    Switching input means writing an input's Identifier to the TV's ActiveIdentifier, and the
+    inputs are separate services, so the agent needs them side by side.
+    """
+    def same_accessory(s: dict) -> bool:
+        return (
+            s.get("aid") == tv.get("aid")
+            and (s.get("instance") or {}).get("username") == (tv.get("instance") or {}).get("username")
+        )
+
+    inputs = []
+    for s in services:
+        if s.get("type") != "InputSource" or not same_accessory(s):
+            continue
+        values = s.get("values") or {}
+        entry = {
+            "identifier": _int_or_none(values.get("Identifier")),
+            "name": _configured_name(s) or s.get("serviceName"),
+        }
+        if _int_or_none(values.get("CurrentVisibilityState")) == 1:
+            entry["hidden"] = True
+        inputs.append(entry)
+    inputs.sort(key=lambda e: (e["identifier"] is None, e["identifier"] or 0))
+    out: dict = {}
+    if inputs:
+        out["inputs"] = inputs
+    speaker = next(
+        (s for s in services if s.get("type") == "TelevisionSpeaker" and same_accessory(s)), None
+    )
+    if speaker:
+        out["speaker"] = {"id": speaker.get("uniqueId"), "name": speaker.get("serviceName")}
+    return out
+
+
 def _visible(services: list) -> list:
     return [
         s for s in services
@@ -582,7 +625,10 @@ def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
                 for key in (ROOM_KEY, CUSTOM_NAME_KEY):
                     if service.get(key):
                         fresh[key] = service[key]
-            return _ok(detail(fresh if isinstance(fresh, dict) else service))
+            out = detail(fresh if isinstance(fresh, dict) else service)
+            if service.get("type") == "Television":
+                out.update(tv_parts(service, _visible(client.list_services())))
+            return _ok(out)
         except HomebridgeError as exc:
             return _err(exc)
         except Exception as exc:

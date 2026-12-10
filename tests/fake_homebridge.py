@@ -115,11 +115,41 @@ def initial_services():
     ]
 
 
+def tv_services():
+    """A TV the way HAP-NodeJS builds one: Television, TelevisionSpeaker and one InputSource per
+    input, all on one accessory (aid). Write-only characteristics have no value."""
+    rw = ["pr", "pw", "ev"]
+    ro = ["pr", "ev"]
+    wo = ["pw"]
+    tv = [
+        _service(7, 10, "Television", "Television", "Den TV", [
+            _char(7, 11, "Active", 1, "uint8", rw, minValue=0, maxValue=1),
+            _char(7, 12, "ActiveIdentifier", 1, "uint32", rw),
+            _char(7, 13, "ConfiguredName", "Den TV", "string", rw),
+            _char(7, 14, "RemoteKey", None, "uint8", wo, minValue=0, maxValue=16),
+            _char(7, 15, "SleepDiscoveryMode", 1, "uint8", ro, minValue=0, maxValue=1),
+        ]),
+        _service(7, 20, "TelevisionSpeaker", "Television Speaker", "Den TV Speaker", [
+            _char(7, 21, "Mute", False, "bool", rw),
+            _char(7, 22, "VolumeSelector", None, "uint8", wo, minValue=0, maxValue=1),
+        ]),
+    ]
+    for i, (configured, visibility) in enumerate((("Game Console", 0), ("Streaming Box", 0), ("Antenna", 1)), 1):
+        tv.append(_service(7, 30 + 10 * i, "InputSource", "Input Source", f"HDMI {i}", [
+            _char(7, 31 + 10 * i, "Identifier", i, "uint32", ["pr"]),
+            _char(7, 32 + 10 * i, "ConfiguredName", configured, "string", rw),
+            _char(7, 33 + 10 * i, "InputSourceType", 3, "uint8", ro),
+            _char(7, 34 + 10 * i, "IsConfigured", 1, "uint8", rw),
+            _char(7, 35 + 10 * i, "CurrentVisibilityState", visibility, "uint8", ro),
+        ]))
+    return tv
+
+
 class FakeHomebridge:
-    def __init__(self, tls: bool = False, auth: str = "form"):
+    def __init__(self, tls: bool = False, auth: str = "form", tv: bool = False):
         self.tls = tls
         self.auth = auth  # ui.auth: "form" or "none"
-        self.services = initial_services()
+        self.services = initial_services() + (tv_services() if tv else [])
         # uiAccessoriesLayout.json: one room layout per UI username
         self.layouts: dict[str, list] = {}
         self.layout_broken = False  # answer 404, like a UI without the layout route
