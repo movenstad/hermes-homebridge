@@ -133,6 +133,8 @@ lighting transition setup, and homebridge-hue's `Resource` and `BrightnessChange
 
 ## Development
 
+Conventions for contributors and coding agents are in `AGENTS.md`, the roadmap in `PLAN.md`.
+
 ```bash
 python -m pytest        # needs pytest; runs against a fake Homebridge API in tests/
 hermes plugins validate .
