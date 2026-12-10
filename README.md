@@ -10,13 +10,24 @@ Standard library only. No extra Python packages.
 
 | Piece | Name | Does |
 |---|---|---|
-| Tool | `hb_list_accessories` | Lists accessories with current values and what can be set. Optional name filter. |
+| Tool | `hb_list_accessories` | Lists accessories with room, current values and what can be set. Optional name or room filter. |
 | Tool | `hb_get_accessory` | Reads one accessory live, with min, max, step and valid values. |
 | Tool | `hb_set` | Sets one characteristic (`On`, `Brightness`, `TargetTemperature`, ...). Takes a name or an id. |
-| Command | `/homebridge [filter]` | Quick status list in chat, without a model call. |
+| Command | `/homebridge [filter]` | Quick status list in chat, grouped by room, without a model call. |
 | Skill | `hermes-homebridge:homebridge` | Characteristic names and values, so the agent does not guess. |
 
 The tools are in the `homebridge` toolset and only show up once credentials are set.
+
+## Rooms
+
+Rooms come from the Accessories page of the Homebridge UI. The UI keeps a separate room
+layout for every UI user, so arrange the rooms while logged in as the user Hermes uses.
+Apple Home rooms are not visible to Homebridge and cannot be used.
+
+With rooms set up, every accessory gets a `room`, `hb_list_accessories` takes `room="Office"`,
+and room names work in name filters (`office lights`, or `hb_set` on `office lamp`).
+Accessories you have not placed show up in the default room, as in the UI. Without rooms the
+plugin works as before.
 
 ## Safety
 

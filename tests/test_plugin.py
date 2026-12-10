@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).parent))
 
-from fake_homebridge import PASSWORD, USERNAME, FakeHomebridge  # noqa: E402
+from fake_homebridge import PASSWORD, USERNAME, FakeHomebridge, layout_entry  # noqa: E402
 
 
 def _load_plugin():
@@ -209,6 +209,101 @@ def test_slash_command(hb):
     text = ctx.commands["homebridge"]("thermostat")
     assert "Hallway Thermostat (Thermostat)" in text and "TargetTemperature 20" in text
     assert "5 accessories" in ctx.commands["homebridge"]("")
+
+
+def _svc(fake, name):
+    return next(s for s in fake.services if s["serviceName"] == name)
+
+
+def set_rooms(fake):
+    """Stue and Kontor, each matched a different way, and an empty default room."""
+    office_temp = _svc(fake, "Office Temperature")
+    kitchen = _svc(fake, "Kitchen Lamp")
+    fake.layouts[USERNAME] = [
+        {"name": "Default Room", "isDefault": True, "services": []},
+        {"name": "Stue", "services": [
+            layout_entry(_svc(fake, "Living Room Lamp")),
+            layout_entry(_svc(fake, "Hallway Thermostat"), uniqueId="stale"),  # by nameBasedUniqueId
+        ]},
+        {"name": "Kontor", "services": [
+            # by uniqueId, layout saved before nameBasedUniqueId existed
+            layout_entry(kitchen, nameBasedUniqueId=None),
+            # legacy entry: only name, serial, bridge and uuid still line up
+            layout_entry(office_temp, uniqueId="old-id", nameBasedUniqueId=None),
+        ]},
+    ]
+
+
+def test_no_rooms_set_up(hb):
+    fake, ctx = hb
+    out = call(ctx, "hb_list_accessories")
+    assert "rooms" not in out and all("room" not in a for a in out["accessories"])
+    out = call(ctx, "hb_list_accessories", room="Kontor")
+    assert "No rooms are set up" in out["error"]
+    assert "Default Room" not in ctx.commands["homebridge"]("")
+
+
+def test_list_with_rooms(hb):
+    fake, ctx = hb
+    set_rooms(fake)
+    out = call(ctx, "hb_list_accessories")
+    assert out["rooms"] == ["Default Room", "Stue", "Kontor"]
+    rooms = {a["name"]: a["room"] for a in out["accessories"]}
+    assert rooms == {
+        "Living Room Lamp": "Stue", "Hallway Thermostat": "Stue",
+        "Kitchen Lamp": "Kontor", "Office Temperature": "Kontor",
+        "Front Door": "Default Room",  # not placed, so it sits in the default room like in the UI
+    }
+    # sorted in layout order
+    assert [a["room"] for a in out["accessories"]] == ["Default Room", "Stue", "Stue", "Kontor", "Kontor"]
+
+
+def test_room_filter_and_query(hb):
+    fake, ctx = hb
+    set_rooms(fake)
+    out = call(ctx, "hb_list_accessories", room="kontor")
+    assert {a["name"] for a in out["accessories"]} == {"Kitchen Lamp", "Office Temperature"}
+    out = call(ctx, "hb_list_accessories", query="kontor lights")  # room word + plural type
+    assert [a["name"] for a in out["accessories"]] == ["Kitchen Lamp"]
+    out = call(ctx, "hb_list_accessories", room="Garage")
+    assert out["error"] == "No room called 'Garage'." and out["rooms"] == ["Default Room", "Stue", "Kontor"]
+
+
+def test_set_and_get_by_room_words(hb):
+    fake, ctx = hb
+    set_rooms(fake)
+    out = call(ctx, "hb_set", accessory="stue lamp", characteristic="On", value=True)
+    assert out["success"] and out["accessory"] == "Living Room Lamp"
+    out = call(ctx, "hb_set", accessory="lamp", characteristic="On", value=True)
+    assert {c["room"] for c in out["candidates"]} == {"Stue", "Kontor"}
+    assert call(ctx, "hb_get_accessory", accessory="Kitchen Lamp")["room"] == "Kontor"
+
+
+def test_slash_command_groups_by_room(hb):
+    fake, ctx = hb
+    set_rooms(fake)
+    text = ctx.commands["homebridge"]("")
+    lines = text.splitlines()
+    assert lines.index("Stue:") < lines.index("- Living Room Lamp (Lightbulb): On off, Brightness 40")
+    assert lines.index("Kontor:") > lines.index("Stue:")
+    assert "2 accessories matching 'kontor'" in ctx.commands["homebridge"]("kontor")
+
+
+def test_layout_failure_only_loses_rooms(hb):
+    fake, ctx = hb
+    set_rooms(fake)
+    fake.layout_broken = True
+    out = call(ctx, "hb_list_accessories")
+    assert out["count"] == 5 and "rooms" not in out
+
+
+def test_name_based_id_mismatch_does_not_fall_back():
+    """Like the UI: when both sides have nameBasedUniqueId, it alone decides."""
+    service = {"uniqueId": "u1", "nameBasedUniqueId": "n1", "serviceName": "Lamp"}
+    layout = [{"name": "Stue", "isDefault": True, "services": []},
+              {"name": "Kontor", "services": [{"name": "Lamp", "uniqueId": "u1", "nameBasedUniqueId": "n2"}]}]
+    assert tools.assign_rooms(layout, [service]) == ["Stue", "Kontor"]
+    assert service[tools.ROOM_KEY] == "Stue"
 
 
 def test_url_normalisation():

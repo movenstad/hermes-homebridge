@@ -35,6 +35,12 @@ _UNSECURE_WRITES: dict[str, set] = {
     "SecuritySystemTargetState": {3},
 }
 
+NO_ROOMS = (
+    "No rooms are set up for the Homebridge user Hermes logs in as. Rooms come from the "
+    "Homebridge UI Accessories page and are kept per UI user: log in to the UI as that user "
+    "and drag the accessories into rooms. Until then, filter with query instead."
+)
+
 # Values that only describe the service, not its state.
 _SKIP_VALUES = {"Name", "ConfiguredName", "Identify"}
 
@@ -180,6 +186,8 @@ def summarize(service: dict) -> dict:
     bridge = _bridge_name(service)
     if bridge:
         row["bridge"] = bridge
+    if service.get(ROOM_KEY):
+        row["room"] = service[ROOM_KEY]
     return row
 
 
@@ -216,6 +224,8 @@ def detail(service: dict) -> dict:
         "bridge": _bridge_name(service),
         "characteristics": chars,
     }
+    if service.get(ROOM_KEY):
+        out["room"] = service[ROOM_KEY]
     meta = {k: info.get(k) for k in ("Manufacturer", "Model") if info.get(k)}
     if meta:
         out["device"] = meta
@@ -229,6 +239,75 @@ def _visible(services: list) -> list:
     ]
 
 
+# ------------------------------------------------------------------ rooms
+#
+# Rooms come from the Homebridge UI's Accessories page (GET /api/accessories/layout). The UI
+# keeps one layout per UI user, so these are the rooms of the user Hermes logs in as. Apple
+# Home rooms never reach Homebridge. The room name is stored on each service as ROOM_KEY.
+
+ROOM_KEY = "_room"
+
+
+def _layout_matches(entry: dict, service: dict) -> bool:
+    """Same order as the UI's servicesMatch(): nameBasedUniqueId, uniqueId, then name fields."""
+    bridge = (service.get("instance") or {}).get("username")
+    uid = str(service.get("uniqueId") or "")
+    if service.get("protocol") == "matter" or uid.startswith("matter:"):
+        return entry.get("uniqueId") == uid and entry.get("bridge") == bridge
+    if entry.get("nameBasedUniqueId") and service.get("nameBasedUniqueId"):
+        return entry["nameBasedUniqueId"] == service["nameBasedUniqueId"]
+    if uid and entry.get("uniqueId") == uid:
+        return True
+    return (
+        entry.get("name") == service.get("serviceName")
+        and entry.get("serial") == (service.get("accessoryInformation") or {}).get("Serial Number")
+        and entry.get("bridge") == bridge
+        and entry.get("uuid") == service.get("uuid")
+    )
+
+
+def assign_rooms(layout: Any, services: list) -> list[str]:
+    """Set ROOM_KEY on each service and return the room names in layout order.
+
+    Returns [] when the user has no rooms set up (only an empty default room), and then
+    leaves the services alone. Once rooms exist, services that are not placed anywhere sit
+    in the default room, as in the UI.
+    """
+    rooms = [r for r in layout or [] if isinstance(r, dict) and r.get("name")]
+    if not any(r.get("services") for r in rooms):
+        return []
+    default = next((r for r in rooms if r.get("isDefault")), rooms[0])
+    for service in services:
+        room = default
+        for r in rooms:
+            if any(
+                isinstance(e, dict) and e.get("name") and _layout_matches(e, service)
+                for e in r.get("services") or []
+            ):
+                room = r
+                break
+        service[ROOM_KEY] = str(room["name"])
+    return [str(r["name"]) for r in rooms]
+
+
+def _load_rooms(client: HomebridgeClient, services: list) -> list[str]:
+    """Attach rooms if the UI can tell us. Rooms are extra, so a failure only loses them."""
+    try:
+        return assign_rooms(client.get_layout(), services)
+    except HomebridgeError as exc:
+        logger.debug("hermes-homebridge: no room layout: %s", exc)
+        return []
+
+
+def _in_room(service: dict, room: str) -> bool:
+    return str(service.get(ROOM_KEY) or "").lower() == room.strip().lower()
+
+
+def _word_in(part: str, hay: str) -> bool:
+    # "lights" should find a Lightbulb, "lamps" a lamp
+    return part in hay or (len(part) > 3 and part.endswith("s") and part[:-1] in hay)
+
+
 def _matches(service: dict, query: str) -> bool:
     q = query.lower()
     hay = " ".join(
@@ -238,9 +317,10 @@ def _matches(service: dict, query: str) -> bool:
             service.get("type"),
             (service.get("accessoryInformation") or {}).get("Name"),
             _bridge_name(service),
+            service.get(ROOM_KEY),
         )
     ).lower()
-    return all(part in hay for part in q.split())
+    return all(_word_in(part, hay) for part in q.split())
 
 
 def resolve(client: HomebridgeClient, accessory: str) -> tuple[Optional[dict], Optional[dict]]:
@@ -260,6 +340,8 @@ def resolve(client: HomebridgeClient, accessory: str) -> tuple[Optional[dict], O
     exact = [s for s in services if str(s.get("serviceName", "")).lower() == accessory.lower()]
     if len(exact) == 1:
         return exact[0], None
+    # Only now is the room worth a request: "office lamp", or candidates that show their room.
+    _load_rooms(client, services)
     candidates = exact or [s for s in services if _matches(s, accessory)]
     if len(candidates) == 1:
         return candidates[0], None
@@ -321,19 +403,31 @@ def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
         try:
             client = get_client(settings)
             services = _visible(client.list_services())
+            rooms = _load_rooms(client, services)
             query = str((args or {}).get("query") or "").strip()
+            room = str((args or {}).get("room") or "").strip()
+            if room:
+                if not rooms:
+                    return _ok({"error": NO_ROOMS})
+                if not any(r.lower() == room.lower() for r in rooms):
+                    return _ok({"error": f"No room called '{room}'.", "rooms": rooms})
+                services = [s for s in services if _in_room(s, room)]
             if query:
                 services = [s for s in services if _matches(s, query)]
             rows = [summarize(s) for s in services]
-            rows.sort(key=lambda r: (str(r.get("type")), str(r.get("name"))))
-            if not rows and not query:
+            order = {r: i for i, r in enumerate(rooms)}
+            rows.sort(key=lambda r: (order.get(r.get("room"), -1), str(r.get("type")), str(r.get("name"))))
+            if not rows and not query and not room:
                 return _ok({
                     "count": 0,
                     "accessories": [],
                     "note": "Homebridge returned no accessories. Accessory control needs Homebridge "
                             "in insecure mode (Homebridge UI > Settings).",
                 })
-            return _ok({"count": len(rows), "accessories": rows})
+            out = {"count": len(rows), "accessories": rows}
+            if rooms:
+                out["rooms"] = rooms
+            return _ok(out)
         except HomebridgeError as exc:
             return _err(exc)
         except Exception as exc:  # never raise into the agent loop
@@ -347,6 +441,11 @@ def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
             if error:
                 return _ok(error)
             fresh = client.get_service(service["uniqueId"])
+            if isinstance(fresh, dict):
+                if ROOM_KEY not in service:
+                    _load_rooms(client, [service])
+                if service.get(ROOM_KEY):
+                    fresh[ROOM_KEY] = service[ROOM_KEY]
             return _ok(detail(fresh if isinstance(fresh, dict) else service))
         except HomebridgeError as exc:
             return _err(exc)
@@ -435,8 +534,8 @@ def _fmt_value(value: Any) -> str:
 
 
 def slash_command(settings: Settings, raw_args: str) -> str:
-    """/homebridge         -> every accessory, one line each
-    /homebridge <name>  -> accessories whose name or type matches
+    """/homebridge         -> every accessory, one line each, grouped by room if there are rooms
+    /homebridge <name>  -> accessories whose name, type or room matches
     """
     if not credentials_present(settings):
         return (
@@ -445,15 +544,24 @@ def slash_command(settings: Settings, raw_args: str) -> str:
         )
     query = (raw_args or "").strip()
     try:
-        services = _visible(get_client(settings).list_services())
+        client = get_client(settings)
+        services = _visible(client.list_services())
     except HomebridgeError as exc:
         return f"Homebridge: {exc}"
+    rooms = _load_rooms(client, services)
     if query:
         services = [s for s in services if _matches(s, query)]
     if not services:
         return f"No accessories match '{query}'." if query else "Homebridge returned no accessories."
+    order = {r: i for i, r in enumerate(rooms)}
     lines = []
-    for s in sorted(services, key=lambda s: (str(s.get("humanType")), str(s.get("serviceName")))):
+    current_room = None
+    for s in sorted(services, key=lambda s: (
+        order.get(s.get(ROOM_KEY), -1), str(s.get("humanType")), str(s.get("serviceName"))
+    )):
+        if rooms and s.get(ROOM_KEY) != current_room:
+            current_room = s.get(ROOM_KEY)
+            lines.append(f"{current_room}:")
         vals = ", ".join(f"{k} {_fmt_value(v)}" for k, v in _values(s).items())
         lines.append(f"- {s.get('serviceName')} ({s.get('humanType')}): {vals or 'no readable state'}")
     count = len(services)

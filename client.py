@@ -5,6 +5,7 @@ Standard library only, so the plugin needs no extra Python packages.
 API used (homebridge-config-ui-x 5.x):
   POST /api/auth/login              {"username", "password"} -> {"access_token", "expires_in"}
   GET  /api/accessories             list of HAP services
+  GET  /api/accessories/layout      room layout of the logged-in UI user
   GET  /api/accessories/{uniqueId}  one service, characteristics refreshed
   PUT  /api/accessories/{uniqueId}  {"characteristicType", "value"} -> updated service
 
@@ -151,6 +152,15 @@ class HomebridgeClient:
 
     def list_services(self) -> list[dict]:
         data = self.request("GET", "/api/accessories")
+        return data if isinstance(data, list) else []
+
+    def get_layout(self) -> list[dict]:
+        """Rooms as arranged on the UI's Accessories page, for the user we log in as.
+
+        The UI keeps one layout per UI user. A user who never arranged rooms gets a single
+        empty default room.
+        """
+        data = self.request("GET", "/api/accessories/layout")
         return data if isinstance(data, list) else []
 
     def get_service(self, unique_id: str) -> dict:
