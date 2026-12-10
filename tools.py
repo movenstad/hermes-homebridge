@@ -57,10 +57,31 @@ _HIDDEN_SERVICE_TYPES = {
 _INTERNAL_FORMATS = {"tlv8", "data"}
 _INTERNAL_TYPES = {"CharacteristicValueActiveTransitionCount"}
 
-# Left out of listings only, still shown by hb_get_accessory. homebridge-hue adds both:
-# Resource is the bridge's own path (/lights/1), BrightnessChange a relative dimmer that
-# always reads 0.
-_LIST_SKIP = {"Resource", "BrightnessChange"}
+# Left out of listings only, still shown by hb_get_accessory. homebridge-hue adds the first
+# two: Resource is the bridge's own path (/lights/1), BrightnessChange a relative dimmer that
+# always reads 0. StatusFault becomes the "fault" flag instead.
+_LIST_SKIP = {"Resource", "BrightnessChange", "StatusFault"}
+
+FAULT_NOTE = (
+    "The device reports a fault (StatusFault 1). For many plugins, Hue among them, that means "
+    "it is unreachable, for example powered off at the wall. Its other values are the last "
+    "known ones and may be stale."
+)
+
+
+def has_fault(service: dict) -> bool:
+    """StatusFault 1 (general fault). It is the only fault signal the UI API passes on: when a
+    device does not answer at all (HomeKit's "No Response"), hap-client keeps the last values
+    without saying so."""
+    value = (service.get("values") or {}).get("StatusFault")
+    if value is None:
+        for c in service.get("serviceCharacteristics") or []:
+            if c.get("type") == "StatusFault":
+                value = c.get("value")
+    try:
+        return int(value) == 1
+    except (TypeError, ValueError):
+        return False
 
 
 # ------------------------------------------------------------------ settings
@@ -247,6 +268,8 @@ def summarize(service: dict) -> dict:
     aliases = other_names(service)
     if aliases:
         row["other_names"] = aliases
+    if has_fault(service):
+        row["fault"] = True
     return row
 
 
@@ -272,8 +295,6 @@ def detail(service: dict) -> dict:
         ):
             if c.get(src) is not None:
                 entry[dst] = c.get(src)
-        if c.get("status"):
-            entry["not_responding"] = True
         chars.append(entry)
     info = service.get("accessoryInformation") or {}
     out = {
@@ -288,6 +309,9 @@ def detail(service: dict) -> dict:
     aliases = other_names(service)
     if aliases:
         out["other_names"] = aliases
+    if has_fault(service):
+        out["fault"] = True
+        out["fault_note"] = FAULT_NOTE
     meta = {k: info.get(k) for k in ("Manufacturer", "Model") if info.get(k)}
     if meta:
         out["device"] = meta
@@ -622,6 +646,8 @@ def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
                 "before": before,
                 "now": after,
                 "values": _values(updated) if isinstance(updated, dict) else None,
+                **({"fault": True, "fault_note": FAULT_NOTE}
+                   if has_fault(updated if isinstance(updated, dict) else service) else {}),
             })
         except HomebridgeError as exc:
             return _err(exc)
@@ -680,8 +706,10 @@ def slash_command(settings: Settings, raw_args: str) -> str:
         vals = ", ".join(f"{k} {_fmt_value(v)}" for k, v in _values(s).items())
         aliases = other_names(s)
         also = f" [also: {', '.join(aliases)}]" if aliases else ""
+        fault = " [fault, values may be stale]" if has_fault(s) else ""
         lines.append(
-            f"- {s.get('serviceName')} ({s.get('humanType')}){also}: {vals or 'no readable state'}"
+            f"- {s.get('serviceName')} ({s.get('humanType')}){also}{fault}: "
+            f"{vals or 'no readable state'}"
         )
     count = len(services)
     head = f"Homebridge at {settings.url}, {count} {'accessory' if count == 1 else 'accessories'}"

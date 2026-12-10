@@ -104,7 +104,8 @@ new session is not enough.
 The tools leave out HAP plumbing: services the Homebridge UI hides too (Protocol Information,
 camera stream management and the like), binary `tlv8` characteristics such as the adaptive
 lighting transition setup, and homebridge-hue's `Resource` and `BrightnessChange`.
-`hb_get_accessory` still shows the last two.
+`hb_get_accessory` still shows the last two. `StatusFault` turns into a `fault: true` flag
+(`[fault, values may be stale]` in `/homebridge`) instead of a value on every row.
 
 ## Settings
 
@@ -120,6 +121,9 @@ lighting transition setup, and homebridge-hue's `Resource` and `BrightnessChange
 
 - HAP accessories only. Matter-only accessories are not in the REST API's control path.
 - No push events yet. Hermes reads state when asked, or on a cron schedule.
+- A device that stops answering keeps its last values. The UI API does not pass on HomeKit's
+  "No Response" status, so the plugin cannot see it. Only devices whose plugin sets
+  `StatusFault`, such as homebridge-hue for unreachable bulbs, get the `fault` flag.
 - Read-backs (`now` from `hb_set`, and `hb_get_accessory`) are Homebridge's view of the
   device. A device plugin that polls slowly (Wiz and other Wi-Fi bulbs, cloud plugins) can
   report the new value before the device has actually changed, or miss a change made

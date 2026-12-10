@@ -179,7 +179,8 @@ def test_plumbing_hidden(hb):
     assert kitchen["values"] == {"On": True} and kitchen["writable"] == ["On"]
     # listing-only noise is still there in the full read, plumbing is not
     detail = call(ctx, "hb_get_accessory", accessory="Living Room Lamp")
-    assert {c["type"] for c in detail["characteristics"]} == {"On", "Brightness", "BrightnessChange", "Resource"}
+    assert {c["type"] for c in detail["characteristics"]} == {
+        "On", "Brightness", "BrightnessChange", "Resource", "StatusFault"}
     detail = call(ctx, "hb_get_accessory", accessory="Kitchen Lamp")
     assert [c["type"] for c in detail["characteristics"]] == ["On"]
     text = ctx.commands["homebridge"]("")
@@ -187,6 +188,25 @@ def test_plumbing_hidden(hb):
     # BrightnessChange is only left out of listed values, so it can still be set
     out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="BrightnessChange", value=5)
     assert out["success"]
+
+
+def test_fault_flag(hb):
+    fake, ctx = hb
+    lamp = lambda out: next(a for a in out["accessories"] if a["name"] == "Living Room Lamp")  # noqa: E731
+    row = lamp(call(ctx, "hb_list_accessories"))
+    assert "fault" not in row and "StatusFault" not in row["values"]
+    assert "fault" not in call(ctx, "hb_get_accessory", accessory="Living Room Lamp")
+    assert "fault" not in ctx.commands["homebridge"]("living")
+
+    fake.set_value("Living Room Lamp", "StatusFault", 1)  # e.g. a Hue bulb at a switched-off wall
+    row = lamp(call(ctx, "hb_list_accessories"))
+    assert row["fault"] is True and "StatusFault" not in row["values"]
+    detail = call(ctx, "hb_get_accessory", accessory="Living Room Lamp")
+    assert detail["fault"] is True and "stale" in detail["fault_note"]
+    assert next(c for c in detail["characteristics"] if c["type"] == "StatusFault")["value"] == 1
+    assert "Living Room Lamp (Lightbulb) [fault, values may be stale]:" in ctx.commands["homebridge"]("living")
+    out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
+    assert out["success"] and out["fault"] is True and "unreachable" in out["fault_note"]
 
 
 def test_get_accessory_detail(hb):

@@ -8,9 +8,10 @@ HB_LIST_ACCESSORIES = {
         "Each row has the accessory id, name (plus other_names: the Apple Home or Homebridge UI "
         "name, when those differ), type, room, current values (On, Brightness, "
         "CurrentTemperature, ...) and the characteristics that can be set. The answer lists the "
-        "room names under 'rooms' when rooms are set up. Use it to answer 'what is on', 'what is "
-        "the temperature', 'which lights are on in the office', or to find the name or id "
-        "before hb_set."
+        "room names under 'rooms' when rooms are set up. 'fault': true means the device reports "
+        "a fault (often unreachable), so its values may be stale. Use it to answer 'what is "
+        "on', 'what is the temperature', 'which lights are on in the office', or to find the "
+        "name or id before hb_set."
     ),
     "parameters": {
         "type": "object",
