@@ -21,7 +21,7 @@ config_schema:
     type: str
     default: ""
     label: "Homebridge UI URL"
-    description: "For example http://192.168.1.77:8581. Empty uses HOMEBRIDGE_URL, then http://homebridge.local:8581."
+    description: "For example http://192.168.1.50:8581. Empty uses HOMEBRIDGE_URL, then http://homebridge.local:8581."
   allow_unsecure_actions:
     type: bool
     default: false
