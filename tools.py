@@ -129,8 +129,24 @@ def _bridge_name(service: dict) -> str:
     return str(inst.get("displayName") or inst.get("name") or "")
 
 
+def _formats(service: dict) -> dict:
+    return {
+        c.get("type"): c.get("format")
+        for c in service.get("serviceCharacteristics") or []
+        if c.get("type")
+    }
+
+
+def _norm(fmt: Any, value: Any) -> Any:
+    """HAP sends bool characteristics as 1/0. Report them as true/false, like the input."""
+    if fmt == "bool" and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return bool(value)
+    return value
+
+
 def _values(service: dict) -> dict:
     out = {}
+    formats = _formats(service)
     values = service.get("values")
     if isinstance(values, dict) and values:
         items = values.items()
@@ -142,7 +158,7 @@ def _values(service: dict) -> dict:
         )
     for key, value in items:
         if key and key not in _SKIP_VALUES and value is not None:
-            out[key] = value
+            out[key] = _norm(formats.get(key), value)
     return out
 
 
@@ -175,7 +191,7 @@ def detail(service: dict) -> dict:
             continue
         entry = {
             "type": c.get("type"),
-            "value": c.get("value"),
+            "value": _norm(c.get("format"), c.get("value")),
             "format": c.get("format"),
             "read": bool(c.get("canRead")),
             "write": bool(c.get("canWrite")),
@@ -371,7 +387,8 @@ def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
                              "plugins.entries.hermes-homebridge.settings.allow_unsecure_actions true",
                     "blocked": True,
                 })
-            before = (service.get("values") or {}).get(characteristic)
+            fmt = writable[characteristic].get("format")
+            before = _norm(fmt, (service.get("values") or {}).get(characteristic))
             updated = client.set_characteristic(service["uniqueId"], characteristic, value)
             after = None
             if isinstance(updated, dict):
@@ -380,12 +397,15 @@ def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
                     for c in updated.get("serviceCharacteristics") or []:
                         if c.get("type") == characteristic:
                             after = c.get("value")
+                after = _norm(fmt, after)
             return _ok({
                 "success": True,
                 "accessory": service.get("serviceName"),
                 "id": service.get("uniqueId"),
                 "characteristic": characteristic,
-                "requested": value,
+                "requested": _norm(fmt, value),
+                "note": "before/now are Homebridge's view of the device, as current as the "
+                        "device plugin's own status updates.",
                 "before": before,
                 "now": after,
                 "values": _values(updated) if isinstance(updated, dict) else None,

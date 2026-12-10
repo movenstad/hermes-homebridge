@@ -14,9 +14,15 @@ The `homebridge` toolset talks to the user's Homebridge UI API.
 2. `hb_set` with the accessory name or id, one characteristic per call. If the name is
    ambiguous the tool returns candidates; pick by id, or ask the user when it is not obvious.
 3. Report the `now` value from the result, not the requested one. If `now` differs, say so.
+   `now` and `hb_get_accessory` show Homebridge's view of the device. Many device plugins
+   (Wiz, Tuya and other cloud or polling ones) only update that view on their own schedule,
+   so a match is not proof the device changed. Say "Homebridge reports" rather than claiming
+   the light is physically off, and suggest a look when it matters.
 
 Use `hb_get_accessory` before writing something unusual, to read min, max, step and valid values.
-Values in `hb_list_accessories` are cached by Homebridge; `hb_get_accessory` reads the device.
+Values in `hb_list_accessories` are cached by the Homebridge UI; `hb_get_accessory` asks
+Homebridge again, which is only as fresh as the device plugin behind it.
+Boolean characteristics (On, MotionDetected, ...) come back as true/false.
 
 ## Common characteristics
 

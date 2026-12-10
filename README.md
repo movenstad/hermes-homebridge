@@ -63,6 +63,10 @@ Restart the gateway (or start a new session) and try `/homebridge`.
 
 - HAP accessories only. Matter-only accessories are not in the REST API's control path.
 - No push events yet. Hermes reads state when asked, or on a cron schedule.
+- Read-backs (`now` from `hb_set`, and `hb_get_accessory`) are Homebridge's view of the
+  device. A device plugin that polls slowly (Wiz and other Wi-Fi bulbs, cloud plugins) can
+  report the new value before the device has actually changed, or miss a change made
+  elsewhere.
 - The login token lasts as long as the UI session timeout (8 hours by default). The plugin
   logs in again by itself.
 

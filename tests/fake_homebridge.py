@@ -21,6 +21,8 @@ def _uid(aid: int, iid: int, typ: str) -> str:
 
 
 def _char(aid, iid, typ, value, fmt, perms, **extra):
+    if fmt == "bool" and isinstance(value, bool):
+        value = int(value)  # HAP sends bool characteristics as 1/0
     c = {
         "aid": aid, "iid": iid, "uuid": "x", "type": typ, "serviceType": "", "serviceName": "",
         "description": typ, "value": value, "format": fmt, "perms": perms,
@@ -181,6 +183,8 @@ class FakeHomebridge:
                         v = v == 1
                     if not isinstance(v, bool):
                         return self._send(400, {"message": "Invalid value. The value must be a boolean (true or false)."})
+                if c["format"] == "bool":
+                    v = int(v)  # stored and read back from HAP as 1/0
                 c["value"] = v
                 s["values"][c["type"]] = v
                 self._send(200, copy.deepcopy(s))

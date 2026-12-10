@@ -106,6 +106,8 @@ def test_set_by_name_and_string_value(hb):
     out = call(ctx, "hb_set", accessory="living room lamp", characteristic="on", value="true")
     assert out["success"] and out["characteristic"] == "On"
     assert out["before"] is False and out["now"] is True
+    assert out["requested"] is True and out["values"]["On"] is True
+    assert fake.find(out["id"])["values"]["On"] == 1  # the API itself says 1
     out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="Brightness", value=75)
     assert out["now"] == 75
     assert fake.find(out["id"])["values"]["Brightness"] == 75
@@ -144,6 +146,22 @@ def test_unlock_allowed_when_configured(hb):
     ctx.config["allow_unsecure_actions"] = True
     out = call(ctx, "hb_set", accessory="Front Door", characteristic="LockTargetState", value="0")
     assert out["success"] and out["now"] == 0
+
+
+def test_bools_reported_as_booleans(hb):
+    fake, ctx = hb
+    raw = next(s for s in fake.services if s["serviceName"] == "Kitchen Lamp")
+    assert raw["values"]["On"] == 1 and raw["values"]["On"] is not True
+    out = call(ctx, "hb_list_accessories", query="kitchen")
+    assert out["accessories"][0]["values"]["On"] is True
+    out = call(ctx, "hb_get_accessory", accessory="Kitchen Lamp")
+    assert out["characteristics"][0]["value"] is True
+    out = call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=0)
+    assert out["before"] is True and out["now"] is False and out["requested"] is False
+    # numeric characteristics stay numbers
+    out = call(ctx, "hb_list_accessories", query="living")
+    assert out["accessories"][0]["values"]["Brightness"] == 40
+    assert "On off" in ctx.commands["homebridge"]("living")
 
 
 def test_get_accessory_detail(hb):
