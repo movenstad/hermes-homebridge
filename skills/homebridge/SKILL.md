@@ -10,7 +10,12 @@ The `homebridge` toolset talks to the user's Homebridge UI API.
 ## Workflow
 
 1. `hb_list_accessories` (optionally with `query` or `room`) to find the accessory and see which
-   characteristics it can write. Names are what the user sees in Apple Home.
+   characteristics it can write. `name` is Homebridge's name, set by the device plugin.
+   Names given in Apple Home usually stay in Apple Home, so the user may call an accessory
+   something the list does not show. `other_names` holds the names that do reach Homebridge:
+   the Apple Home name where the accessory reports it back (TVs and their inputs do), and a
+   name set in the Homebridge UI. All of them work as `query` and in `hb_set`. If the user's
+   name matches nothing, show the likely candidates and ask rather than guess.
    When rooms are set up, each row has a `room` and the answer lists all of them under `rooms`.
    For "the office lights", use `room` with a name from that list, or put the room in `query`.
    These are the Homebridge UI's rooms, which can differ from the rooms in Apple Home.

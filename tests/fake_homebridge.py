@@ -105,7 +105,9 @@ def initial_services():
             _char(5, 11, "LockCurrentState", 1, "uint8", ro, minValue=0, maxValue=3),
             _char(5, 12, "LockTargetState", 1, "uint8", rw, minValue=0, maxValue=1),
         ]),
+        # renamed in Apple Home, which writes the new name back to ConfiguredName
         _service(6, 10, "Thermostat", "Thermostat", "Hallway Thermostat", [
+            _char(6, 9, "ConfiguredName", "Upstairs Heat", "string", rw),
             _char(6, 11, "CurrentTemperature", 20.0, "float", ro, unit="celsius"),
             _char(6, 12, "TargetTemperature", 20.0, "float", rw, unit="celsius", minValue=10, maxValue=38, minStep=0.5),
         ]),

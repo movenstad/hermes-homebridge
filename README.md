@@ -26,8 +26,22 @@ Apple Home rooms are not visible to Homebridge and cannot be used.
 
 With rooms set up, every accessory gets a `room`, `hb_list_accessories` takes `room="Office"`,
 and room names work in name filters (`office lights`, or `hb_set` on `office lamp`).
-Accessories you have not placed show up in the default room, as in the UI. Without rooms the
+Accessories you have not placed show up in the default room, as in the UI. A layout with only
+the default room counts as no rooms. Without rooms the
 plugin works as before.
+
+## Names
+
+Homebridge names an accessory after what its device plugin reports. Renaming it in Apple Home
+usually does not reach Homebridge, so the plugin cannot know that name. Two names do reach it,
+and the tools show them under `other_names` and accept them anywhere a name goes:
+
+- the Apple Home name, for accessories that report it back (`ConfiguredName`). TVs and their
+  inputs always do, a few plugins add it to other accessories.
+- a name set on the Homebridge UI's Accessories page, by the user Hermes logs in as.
+
+To make an accessory answer to the name you use, rename it in the Homebridge UI while logged
+in as that user, or in the device plugin's settings.
 
 ## Safety
 
