@@ -1,7 +1,8 @@
 """A stand-in for the Homebridge UI API, built from homebridge-config-ui-x 5.29 source.
 
 It mirrors the parts the plugin uses: login, Bearer auth with expiry, the accessory list,
-a single accessory, and PUT with the same type checks as AccessoriesService.
+the per-user room layout, a single accessory, and PUT with the same type checks as
+AccessoriesService.
 """
 
 from __future__ import annotations
@@ -42,11 +43,30 @@ def _service(aid, iid, typ, human, name, chars):
     return {
         "aid": aid, "iid": iid, "uuid": "x", "type": typ, "humanType": human, "serviceName": name,
         "serviceCharacteristics": chars,
-        "accessoryInformation": {"Manufacturer": "Test", "Model": human, "Name": name},
+        "accessoryInformation": {"Manufacturer": "Test", "Model": human, "Name": name,
+                                 "Serial Number": f"SN-{aid}"},
         "values": {c["type"]: c.get("value") for c in chars},
         "instance": instance,
         "uniqueId": _uid(aid, iid, typ),
+        # hap-client: sha256 of instance name, bridge username, manufacturer, name, uuid[:8]
+        "nameBasedUniqueId": hashlib.sha256(
+            f"{instance['name']}|{instance['username']}|Test|{name}|x".encode()
+        ).hexdigest(),
     }
+
+
+def layout_entry(service, **extra):
+    """One service as the UI's saveLayout() writes it to uiAccessoriesLayout.json."""
+    entry = {
+        "uniqueId": service["uniqueId"],
+        "nameBasedUniqueId": service["nameBasedUniqueId"],
+        "name": service["serviceName"],
+        "serial": service["accessoryInformation"]["Serial Number"],
+        "bridge": service["instance"]["username"],
+        "aid": service["aid"], "iid": service["iid"], "uuid": service["uuid"],
+    }
+    entry.update(extra)
+    return entry
 
 
 def initial_services():
@@ -77,7 +97,10 @@ def initial_services():
 class FakeHomebridge:
     def __init__(self):
         self.services = initial_services()
-        self.tokens: set[str] = set()
+        # uiAccessoriesLayout.json: one room layout per UI username
+        self.layouts: dict[str, list] = {}
+        self.layout_broken = False  # answer 404, like a UI without the layout route
+        self.tokens: dict[str, str] = {}
         self.logins = 0
         self.requests: list[tuple[str, str]] = []
         self._n = 0
@@ -136,7 +159,7 @@ class FakeHomebridge:
                         fake._n += 1
                         fake.logins += 1
                         tok = f"tok{fake._n}"
-                        fake.tokens.add(tok)
+                        fake.tokens[tok] = USERNAME
                         return self._send(201, {"access_token": tok, "token_type": "Bearer", "expires_in": 28800})
                     return self._send(403, {"message": "Username or password is incorrect.", "statusCode": 403})
                 self._send(404, {"message": "Not Found"})
@@ -147,6 +170,12 @@ class FakeHomebridge:
                     return
                 if self.path == "/api/accessories":
                     return self._send(200, fake.services)
+                if self.path == "/api/accessories/layout" and not fake.layout_broken:
+                    # AccessoriesService.getAccessoryLayout(req.user.username)
+                    user = fake.tokens[self.headers["Authorization"][7:]]
+                    if user in fake.layouts:
+                        return self._send(200, fake.layouts[user])
+                    return self._send(200, [{"name": "Default Room", "isDefault": True, "services": []}])
                 if self.path.startswith("/api/accessories/"):
                     s = fake.find(self.path.rsplit("/", 1)[1])
                     if not s:

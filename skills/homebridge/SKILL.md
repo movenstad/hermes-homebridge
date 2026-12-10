@@ -9,8 +9,11 @@ The `homebridge` toolset talks to the user's Homebridge UI API.
 
 ## Workflow
 
-1. `hb_list_accessories` (optionally with `query`) to find the accessory and see which
+1. `hb_list_accessories` (optionally with `query` or `room`) to find the accessory and see which
    characteristics it can write. Names are what the user sees in Apple Home.
+   When rooms are set up, each row has a `room` and the answer lists all of them under `rooms`.
+   For "the office lights", use `room` with a name from that list, or put the room in `query`.
+   These are the Homebridge UI's rooms, which can differ from the rooms in Apple Home.
 2. `hb_set` with the accessory name or id, one characteristic per call. If the name is
    ambiguous the tool returns candidates; pick by id, or ask the user when it is not obvious.
 3. Report the `now` value from the result, not the requested one. If `now` differs, say so.

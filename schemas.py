@@ -5,9 +5,11 @@ HB_LIST_ACCESSORIES = {
     "description": (
         "List the smart home accessories exposed by the user's Homebridge server (HomeKit "
         "accessories: lights, switches, outlets, sensors, thermostats, locks, fans, blinds). "
-        "Each row has the accessory id, name, type, current values (On, Brightness, "
-        "CurrentTemperature, ...) and the characteristics that can be set. Use it to answer "
-        "'what is on', 'what is the temperature', or to find the name or id before hb_set."
+        "Each row has the accessory id, name, type, room, current values (On, Brightness, "
+        "CurrentTemperature, ...) and the characteristics that can be set. The answer lists the "
+        "room names under 'rooms' when rooms are set up. Use it to answer 'what is on', 'what is "
+        "the temperature', 'which lights are on in the office', or to find the name or id "
+        "before hb_set."
     ),
     "parameters": {
         "type": "object",
@@ -15,8 +17,15 @@ HB_LIST_ACCESSORIES = {
             "query": {
                 "type": "string",
                 "description": (
-                    "Optional filter on name, type or bridge, case-insensitive, all words must "
-                    "match (for example 'living room', 'lightbulb', 'temperature sensor')."
+                    "Optional filter on name, type, room or bridge, case-insensitive, all words "
+                    "must match (for example 'office lights', 'lightbulb', 'temperature sensor')."
+                ),
+            },
+            "room": {
+                "type": "string",
+                "description": (
+                    "Optional exact room name (case-insensitive) from the Homebridge UI layout. "
+                    "Only accessories in that room are listed."
                 ),
             },
         },
@@ -59,7 +68,10 @@ HB_SET = {
         "properties": {
             "accessory": {
                 "type": "string",
-                "description": "Accessory id from hb_list_accessories, or its exact name.",
+                "description": (
+                    "Accessory id from hb_list_accessories, or its name. A room word can narrow "
+                    "a name ('office lamp')."
+                ),
             },
             "characteristic": {
                 "type": "string",
