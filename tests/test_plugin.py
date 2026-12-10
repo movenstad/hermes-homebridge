@@ -209,6 +209,29 @@ def test_fault_flag(hb):
     assert out["success"] and out["fault"] is True and "unreachable" in out["fault_note"]
 
 
+def test_tv_inputs_and_speaker(server):
+    fake, ctx = server(tv=True)
+    out = call(ctx, "hb_get_accessory", accessory="Den TV")
+    assert out["inputs"] == [
+        {"identifier": 1, "name": "Game Console"},
+        {"identifier": 2, "name": "Streaming Box"},
+        {"identifier": 3, "name": "Antenna", "hidden": True},
+    ]
+    speaker = next(s for s in fake.services if s["type"] == "TelevisionSpeaker")
+    assert out["speaker"] == {"id": speaker["uniqueId"], "name": "Den TV Speaker"}
+    # switch input, press a remote key, change the volume
+    out = call(ctx, "hb_set", accessory="Den TV", characteristic="ActiveIdentifier", value=2)
+    assert out["success"] and out["now"] == 2
+    assert call(ctx, "hb_set", accessory="Den TV", characteristic="RemoteKey", value=11)["success"]
+    out = call(ctx, "hb_set", accessory=speaker["uniqueId"], characteristic="VolumeSelector", value=0)
+    assert out["success"]
+    # an input is found by the name Apple Home gave it
+    out = call(ctx, "hb_list_accessories", query="game console")
+    assert [a["name"] for a in out["accessories"]] == ["HDMI 1"]
+    # other accessories get no TV fields
+    assert "inputs" not in call(ctx, "hb_get_accessory", accessory="Kitchen Lamp")
+
+
 def test_get_accessory_detail(hb):
     _, ctx = hb
     out = call(ctx, "hb_get_accessory", accessory="Hallway Thermostat")

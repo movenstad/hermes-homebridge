@@ -40,7 +40,8 @@ HB_GET_ACCESSORY = {
     "description": (
         "Read one Homebridge accessory live from the device, with every characteristic, its "
         "current value, format, unit, min/max/step and valid values. Use it before setting an "
-        "unfamiliar characteristic, or when a fresh reading matters."
+        "unfamiliar characteristic, or when a fresh reading matters. For a Television it also "
+        "lists its inputs (identifier and name, for ActiveIdentifier) and its speaker."
     ),
     "parameters": {
         "type": "object",
@@ -59,11 +60,13 @@ HB_SET = {
     "description": (
         "Control a Homebridge accessory by setting one HomeKit characteristic. Examples: "
         "On=true/false (lights, switches, outlets, fans), Brightness=0-100, Hue=0-360, "
-        "Saturation=0-100, ColorTemperature=140-500 (mired), TargetTemperature (celsius), "
-        "TargetHeatingCoolingState 0 off/1 heat/2 cool/3 auto, TargetPosition=0-100 (blinds), "
-        "RotationSpeed=0-100, Active 0/1 (fans, purifiers), LockTargetState 1 lock/0 unlock, "
-        "TargetDoorState 1 close/0 open. Call once per characteristic. Unlocking, opening "
-        "garage doors and disarming alarms are blocked unless the user allowed them."
+        "Saturation=0-100, ColorTemperature=140-500 (mired), TargetTemperature (always "
+        "celsius, convert from fahrenheit), TargetHeatingCoolingState 0 off/1 heat/2 cool/"
+        "3 auto, TargetPosition=0-100 (blinds), RotationSpeed=0-100, Active 0/1 (power for fans, "
+        "purifiers, heater coolers, TVs; opens valves), ActiveIdentifier (TV input), RemoteKey, "
+        "Mute/VolumeSelector (TV speaker), LockTargetState 1 lock/0 unlock, TargetDoorState "
+        "1 close/0 open. Call once per characteristic. Unlocking, opening garage doors and "
+        "disarming alarms are blocked unless the user allowed them."
     ),
     "parameters": {
         "type": "object",

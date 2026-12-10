@@ -43,27 +43,87 @@ Values in `hb_list_accessories` are cached by the Homebridge UI; `hb_get_accesso
 Homebridge again, which is only as fresh as the device plugin behind it.
 Boolean characteristics (On, MotionDetected, ...) come back as true/false.
 
-## Common characteristics
+## Characteristics
 
-| Characteristic | Values | Used by |
+Values below are the HomeKit defaults. A plugin can narrow a range, so `hb_get_accessory`
+has the last word.
+
+**Temperatures are always Celsius.** Every temperature characteristic (TargetTemperature,
+CurrentTemperature, the thresholds) is in °C, whatever the user's Apple Home shows.
+TemperatureDisplayUnits (0 °C, 1 °F) only sets the device's own display. If the user talks
+Fahrenheit, convert both ways (°C = (°F − 32) × 5/9) and answer in °F.
+
+### Lights, switches, outlets
+
+| Characteristic | Values |
+|---|---|
+| On | true / false (Lightbulb, Switch, Outlet, Fan v1) |
+| Brightness | 0-100 |
+| Hue / Saturation | 0-360 / 0-100 |
+| ColorTemperature | 140-500 mired, lower is cooler (mired = 1,000,000 / kelvin: 6500 K ≈ 154, 2700 K ≈ 370) |
+
+### Climate
+
+| Service | Write | Read |
 |---|---|---|
-| On | true / false | Lightbulb, Switch, Outlet, Fan (v1) |
-| Brightness | 0-100 | Lightbulb |
-| Hue / Saturation | 0-360 / 0-100 | Colour lights |
-| ColorTemperature | 140-500 mired (lower = cooler) | Tunable white |
-| Active | 0 inactive, 1 active | Fan v2, Air Purifier, Heater Cooler, Valve |
-| RotationSpeed | 0-100 | Fans, purifiers |
-| TargetTemperature | celsius, usually 10-38 | Thermostat |
-| TargetHeatingCoolingState | 0 off, 1 heat, 2 cool, 3 auto | Thermostat |
-| TargetPosition | 0 closed - 100 open | Window Covering, Door, Window |
-| LockTargetState | 1 secured (lock), 0 unsecured (unlock) | Lock Mechanism |
-| TargetDoorState | 1 closed, 0 open | Garage Door Opener |
-| SecuritySystemTargetState | 0 stay, 1 away, 2 night, 3 disarm | Security System |
+| Thermostat | TargetHeatingCoolingState 0 off, 1 heat, 2 cool, 3 auto. TargetTemperature 10-38. In auto: HeatingThresholdTemperature, CoolingThresholdTemperature | CurrentHeatingCoolingState 0 off, 1 heat, 2 cool. CurrentTemperature |
+| Heater Cooler (AC, heat pump) | Active 0/1. TargetHeaterCoolerState 0 auto, 1 heat, 2 cool. HeatingThresholdTemperature (0-25), CoolingThresholdTemperature (10-35). RotationSpeed, SwingMode 0/1 | CurrentHeaterCoolerState 0 inactive, 1 idle, 2 heating, 3 cooling |
+| Fan (v2) | Active 0/1. RotationSpeed 0-100. TargetFanState 0 manual, 1 auto. SwingMode 0/1. RotationDirection 0 clockwise, 1 counter-clockwise | CurrentFanState 0 inactive, 1 idle, 2 blowing |
+| Air Purifier | Active 0/1. TargetAirPurifierState 0 manual, 1 auto. RotationSpeed | CurrentAirPurifierState 0 inactive, 1 idle, 2 purifying |
+| Humidifier Dehumidifier | Active 0/1. TargetHumidifierDehumidifierState 0 auto, 1 humidify, 2 dehumidify. RelativeHumidityHumidifierThreshold / RelativeHumidityDehumidifierThreshold 0-100 | CurrentHumidifierDehumidifierState 0 inactive, 1 idle, 2 humidifying, 3 dehumidifying. CurrentRelativeHumidity, WaterLevel |
 
-Read-only states: CurrentTemperature, CurrentRelativeHumidity, MotionDetected,
-ContactSensorState (0 closed, 1 open), LeakDetected, CurrentDoorState
-(0 open, 1 closed, 2 opening, 3 closing, 4 stopped), LockCurrentState (0 unsecured, 1 secured,
-2 jammed, 3 unknown), BatteryLevel, StatusLowBattery.
+On these, `Active` is the power switch; `On` does not exist.
+
+### Blinds, doors, locks, security
+
+| Characteristic | Values |
+|---|---|
+| TargetPosition | 0 closed - 100 open (Window Covering, Door, Window). CurrentPosition reads back, PositionState 0 closing, 1 opening, 2 stopped. HoldPosition true stops it |
+| LockTargetState | 1 lock, 0 unlock. LockCurrentState 0 unlocked, 1 locked, 2 jammed, 3 unknown |
+| TargetDoorState | 1 close, 0 open (garage doors). CurrentDoorState 0 open, 1 closed, 2 opening, 3 closing, 4 stopped |
+| SecuritySystemTargetState | 0 stay, 1 away, 2 night, 3 disarm. SecuritySystemCurrentState adds 4 alarm triggered |
+
+### Water
+
+Valve and Irrigation System: `Active` 1 opens, 0 closes. `InUse` 1 means water is flowing.
+`SetDuration` (seconds, up to 3600) sets the run time for the next opening and
+`RemainingDuration` counts it down. ValveType 0 generic, 1 irrigation, 2 shower head, 3 faucet.
+Set the duration before opening, and say how long it will run.
+
+### TVs
+
+A TV is several rows: the Television itself, a Television Speaker, and one Input Source per
+input. `hb_get_accessory` on the Television lists its `inputs` (identifier and name) and the
+`speaker` id.
+
+| On | Characteristic | Values |
+|---|---|---|
+| Television | Active | 1 on, 0 off |
+| Television | ActiveIdentifier | the `identifier` of an input from `inputs`, to switch input |
+| Television | RemoteKey | 0 rewind, 1 fast forward, 2 next, 3 previous, 4 up, 5 down, 6 left, 7 right, 8 select, 9 back, 10 exit, 11 play/pause, 15 info |
+| Television Speaker | Mute | true / false |
+| Television Speaker | VolumeSelector | 0 up, 1 down (one step per call) |
+| Television Speaker | Volume | 0-100, only on some TVs |
+
+Inputs the user hid in Apple Home have `hidden: true`; mention that before switching to one.
+
+### Read only
+
+CurrentTemperature, CurrentRelativeHumidity, MotionDetected, OccupancyDetected,
+ContactSensorState (0 closed, 1 open), LeakDetected, SmokeDetected, CarbonMonoxideDetected,
+CurrentAmbientLightLevel (lux), AirQuality (1 excellent to 5 poor, 0 unknown), BatteryLevel,
+StatusLowBattery, StatusActive (false: the sensor is not working). The detectors and
+StatusLowBattery read 1 when something is found (CarbonMonoxideDetected 1: abnormal level);
+MotionDetected is true / false.
+
+Buttons and doorbells (ProgrammableSwitchEvent) only send events. They cannot be pressed or
+read through this API.
+
+### Write-only buttons
+
+RemoteKey, VolumeSelector, PowerModeSelection and HoldPosition act once and cannot be read.
+Whatever `now` shows for them is at most the last command sent, not a state; an empty `now`
+is not a failure.
 
 ## Rules
 
