@@ -10,11 +10,18 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 USERNAME = "hermes"
 PASSWORD = "test-password"
+OTP_USERNAME = "with-2fa"  # a user with two-factor authentication on
+
+# Self-signed test certificate for "localhost" only, like the UI's own (ssl.selfSigned)
+TLS_DIR = Path(__file__).parent / "tls"
+TLS_CERT = TLS_DIR / "cert.pem"
 
 
 def _uid(aid: int, iid: int, typ: str) -> str:
@@ -106,7 +113,9 @@ def initial_services():
 
 
 class FakeHomebridge:
-    def __init__(self):
+    def __init__(self, tls: bool = False, auth: str = "form"):
+        self.tls = tls
+        self.auth = auth  # ui.auth: "form" or "none"
         self.services = initial_services()
         # uiAccessoriesLayout.json: one room layout per UI username
         self.layouts: dict[str, list] = {}
@@ -116,11 +125,19 @@ class FakeHomebridge:
         self.requests: list[tuple[str, str]] = []
         self._n = 0
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
+        if tls:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(TLS_CERT, TLS_DIR / "key.pem")
+            self.server.socket = ctx.wrap_socket(self.server.socket, server_side=True)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
     @property
+    def port(self) -> int:
+        return self.server.server_address[1]
+
+    @property
     def url(self) -> str:
-        return f"http://127.0.0.1:{self.server.server_address[1]}"
+        return f"{'https' if self.tls else 'http'}://127.0.0.1:{self.port}"
 
     def start(self):
         self.thread.start()
@@ -162,17 +179,29 @@ class FakeHomebridge:
                     return False
                 return True
 
+            def _token(self, user):
+                fake._n += 1
+                fake.logins += 1
+                tok = f"tok{fake._n}"
+                fake.tokens[tok] = user
+                return self._send(201, {"access_token": tok, "token_type": "Bearer", "expires_in": 28800})
+
             def do_POST(self):
                 fake.requests.append(("POST", self.path))
                 if self.path == "/api/auth/login":
                     body = self._body()
+                    if body.get("username") == OTP_USERNAME and body.get("password") == PASSWORD:
+                        # AuthService.authenticate: otpActive and no otp
+                        return self._send(412, {"message": "2FA Code Required", "statusCode": 412})
                     if body.get("username") == USERNAME and body.get("password") == PASSWORD:
-                        fake._n += 1
-                        fake.logins += 1
-                        tok = f"tok{fake._n}"
-                        fake.tokens[tok] = USERNAME
-                        return self._send(201, {"access_token": tok, "token_type": "Bearer", "expires_in": 28800})
+                        return self._token(USERNAME)
                     return self._send(403, {"message": "Username or password is incorrect.", "statusCode": 403})
+                if self.path == "/api/auth/noauth":
+                    # AuthService.generateNoAuthToken: only with auth "none", as the first admin
+                    self._body()
+                    if fake.auth != "none":
+                        return self._send(401, {"message": "Unauthorized", "statusCode": 401})
+                    return self._token("admin")
                 self._send(404, {"message": "Not Found"})
 
             def do_GET(self):

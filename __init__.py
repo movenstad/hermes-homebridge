@@ -11,7 +11,7 @@ import logging
 from pathlib import Path
 
 from . import schemas
-from .tools import Settings, credentials_present, make_handlers, slash_command
+from .tools import Settings, is_configured, make_handlers, slash_command
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ def register(ctx):
     handlers = make_handlers(settings)
 
     def check() -> bool:
-        return credentials_present(settings)
+        return is_configured(settings)
 
     for schema, emoji in (
         (schemas.HB_LIST_ACCESSORIES, "🏠"),

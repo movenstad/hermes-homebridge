@@ -4,6 +4,7 @@ Standard library only, so the plugin needs no extra Python packages.
 
 API used (homebridge-config-ui-x 5.x):
   POST /api/auth/login              {"username", "password"} -> {"access_token", "expires_in"}
+  POST /api/auth/noauth             same answer, only when the UI runs with auth "none"
   GET  /api/accessories             list of HAP services
   GET  /api/accessories/layout      room layout of the logged-in UI user
   GET  /api/accessories/{uniqueId}  one service, characteristics refreshed
@@ -15,6 +16,7 @@ Accessory control needs Homebridge running in insecure mode (the default for hb-
 from __future__ import annotations
 
 import json
+import ssl
 import threading
 import time
 import urllib.error
@@ -49,11 +51,13 @@ class HomebridgeClient:
         password: str,
         timeout: float = DEFAULT_TIMEOUT,
         opener: Optional[Callable[..., Any]] = None,
+        ssl_context: Optional[ssl.SSLContext] = None,
     ):
         self.base_url = normalize_url(base_url)
         self.username = username
         self.password = password
         self.timeout = timeout
+        self.ssl_context = ssl_context
         self._open = opener or urllib.request.urlopen
         self._token: Optional[str] = None
         self._token_deadline = 0.0
@@ -62,26 +66,15 @@ class HomebridgeClient:
     # ---------------------------------------------------------------- auth
 
     def _login(self) -> str:
-        if not self.username or not self.password:
+        if not self.username and not self.password:
+            data = self._login_noauth()
+        elif not self.username or not self.password:
             raise HomebridgeError(
-                "Homebridge credentials are missing. Set HOMEBRIDGE_USERNAME and "
-                "HOMEBRIDGE_PASSWORD in ~/.hermes/.env."
+                "Only one of HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD is set in ~/.hermes/.env. "
+                "Set both, or neither if the Homebridge UI runs without authentication."
             )
-        try:
-            data = self._raw(
-                "POST",
-                "/api/auth/login",
-                {"username": self.username, "password": self.password},
-                token=None,
-            )
-        except HomebridgeError as exc:
-            if exc.status in (400, 401, 403):
-                raise HomebridgeError(
-                    f"Homebridge login failed for user '{self.username}' (HTTP {exc.status}). Check "
-                    "HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD, and that the user has no 2FA.",
-                    status=exc.status,
-                ) from None
-            raise
+        else:
+            data = self._login_password()
         token = (data or {}).get("access_token")
         if not token:
             raise HomebridgeError("Login answered without an access token.")
@@ -92,6 +85,43 @@ class HomebridgeClient:
         self._token = token
         self._token_deadline = _clock() + max(60.0, ttl - _TOKEN_MARGIN)
         return token
+
+    def _login_noauth(self) -> Any:
+        """UIs with authentication turned off hand out tokens without a password."""
+        try:
+            return self._raw("POST", "/api/auth/noauth", {}, token=None)
+        except HomebridgeError as exc:
+            if exc.status in (401, 403):
+                raise HomebridgeError(
+                    "This Homebridge UI requires a login. Set HOMEBRIDGE_USERNAME and "
+                    "HOMEBRIDGE_PASSWORD in ~/.hermes/.env.",
+                    status=exc.status,
+                ) from None
+            raise
+
+    def _login_password(self) -> Any:
+        try:
+            return self._raw(
+                "POST",
+                "/api/auth/login",
+                {"username": self.username, "password": self.password},
+                token=None,
+            )
+        except HomebridgeError as exc:
+            if exc.status == 412:
+                raise HomebridgeError(
+                    f"Homebridge user '{self.username}' has two-factor authentication on, and the "
+                    "plugin cannot enter codes. Create a separate Homebridge UI user without 2FA "
+                    "for Hermes.",
+                    status=412,
+                ) from None
+            if exc.status in (400, 401, 403):
+                raise HomebridgeError(
+                    f"Homebridge login failed for user '{self.username}' (HTTP {exc.status}). Check "
+                    "HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD, and that the user has no 2FA.",
+                    status=exc.status,
+                ) from None
+            raise
 
     def _get_token(self, force: bool = False) -> str:
         with self._lock:
@@ -111,13 +141,16 @@ class HomebridgeClient:
         if token:
             headers["Authorization"] = f"Bearer {token}"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        kwargs: dict[str, Any] = {"timeout": self.timeout}
+        if self.ssl_context is not None:
+            kwargs["context"] = self.ssl_context
         try:
-            with self._open(req, timeout=self.timeout) as resp:
+            with self._open(req, **kwargs) as resp:
                 raw = resp.read()
         except urllib.error.HTTPError as exc:
             raise HomebridgeError(_error_message(exc), status=exc.code) from None
         except urllib.error.URLError as exc:
-            hint = ""
+            hint = _tls_hint(exc.reason)
             host = urllib.parse.urlsplit(self.base_url).hostname or ""
             reason = str(exc.reason).lower()
             if host.endswith(".local") and ("name resolution" in reason or "not known" in reason):
@@ -184,6 +217,30 @@ def normalize_url(url: str) -> str:
     return url
 
 
+_SETTINGS = "plugins.entries.hermes-homebridge.settings"
+
+
+def _tls_hint(reason: Any) -> str:
+    """Point at the setting that fixes a certificate or protocol mix-up."""
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        if "hostname" in str(reason).lower() or "ip address mismatch" in str(reason).lower():
+            return (
+                " The certificate does not name this host. The UI's self-signed certificate only "
+                "covers the names under ssl.selfSignedHostnames (localhost and 127.0.0.1 by "
+                f"default). Add the host there, or skip the check: hermes config set "
+                f"{_SETTINGS}.verify_ssl false"
+            )
+        return (
+            " The certificate is not trusted. For the UI's self-signed certificate, copy "
+            "ssl-certs/certificate.pem from the Homebridge storage folder to this machine and run: "
+            f"hermes config set {_SETTINGS}.ca_file /path/to/certificate.pem "
+            f"(or skip the check with {_SETTINGS}.verify_ssl false)"
+        )
+    if isinstance(reason, ssl.SSLError) and "wrong version number" in str(reason).lower():
+        return " The server answered in plain HTTP. Use an http:// URL."
+    return ""
+
+
 def _error_message(exc: urllib.error.HTTPError) -> str:
     detail = ""
     try:
@@ -196,4 +253,6 @@ def _error_message(exc: urllib.error.HTTPError) -> str:
         return "Homebridge rejected the login (check HOMEBRIDGE_USERNAME / HOMEBRIDGE_PASSWORD, and that the user has no 2FA)."
     if exc.code == 403:
         return "Homebridge refused the request (403). The Homebridge user lacks access."
+    if exc.code == 429 and detail:
+        return f"Homebridge: {detail}"
     return f"Homebridge answered HTTP {exc.code}" + (f": {detail}" if detail else ".")

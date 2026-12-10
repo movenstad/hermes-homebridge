@@ -45,6 +45,8 @@ hermes config set plugins.entries.hermes-homebridge.settings.allow_unsecure_acti
   default for `hb-service` installs. Check under Homebridge UI > Settings.
 - A Homebridge UI user for Hermes. A non-admin user without 2FA is enough, since the
   accessory API needs no admin rights. Create it under Homebridge UI > User Accounts.
+  The plugin cannot enter 2FA codes. If the UI runs without authentication (`auth` set to
+  `none`), no user is needed.
 
 ## Install
 
@@ -58,6 +60,27 @@ not resolve on the Hermes host:
 
 ```bash
 hermes config set plugins.entries.hermes-homebridge.settings.url http://192.168.1.50:8581
+```
+
+If the UI runs without authentication, skip the installer's questions and set only the URL.
+The plugin then logs in the way the UI does for that mode.
+
+### HTTPS
+
+An `https://` URL is checked against the system's trusted certificates. The UI's built-in
+self-signed certificate (`ssl.selfSigned`) is not among them, so pick one:
+
+- Trust that certificate. Copy `ssl-certs/certificate.pem` from the Homebridge storage folder
+  (`/var/lib/homebridge` for `hb-service` installs) to the Hermes host and point `ca_file` at
+  it. The certificate only names `localhost` and `127.0.0.1` unless you add the Pi's name or
+  IP under the UI's `ssl.selfSignedHostnames`, so do that first.
+- Or skip the check with `verify_ssl` set to `false`. Traffic stays encrypted, but nothing
+  proves it reaches your Homebridge.
+
+```bash
+hermes config set plugins.entries.hermes-homebridge.settings.ca_file ~/homebridge-cert.pem
+# or
+hermes config set plugins.entries.hermes-homebridge.settings.verify_ssl false
 ```
 
 Restart the gateway (`systemctl --user restart hermes-gateway`) and try `/homebridge`. The
@@ -75,6 +98,8 @@ lighting transition setup, and homebridge-hue's `Resource` and `BrightnessChange
 |---|---|---|
 | `url` | empty | Homebridge UI address. Empty falls back to `HOMEBRIDGE_URL`, then `http://homebridge.local:8581`. |
 | `allow_unsecure_actions` | `false` | Allow unlock, open and disarm. |
+| `verify_ssl` | `true` | Check the certificate of an `https://` URL. |
+| `ca_file` | empty | PEM certificate to trust for an `https://` URL, such as the UI's self-signed one. |
 | `timeout_seconds` | `25` | Per-request timeout. Listing can be slow with many child bridges. |
 
 ## Limits
@@ -97,4 +122,6 @@ hermes plugins doctor . --ci
 ```
 
 `tests/fake_homebridge.py` copies the request handling of homebridge-config-ui-x 5.29
-(login, Bearer auth, the accessory list, and the PUT type checks).
+(password and no-auth login, 2FA refusal, Bearer auth, the accessory list, room layouts, and
+the PUT type checks). It can serve HTTPS with `tests/tls/`, a throwaway self-signed
+certificate for `localhost` made only for these tests.
