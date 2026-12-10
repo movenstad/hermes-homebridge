@@ -90,6 +90,7 @@ def initial_services():
             _char(2, 12, "Brightness", 40, "int", rw, unit="percentage", minValue=0, maxValue=100, minStep=1),
             _char(2, 13, "BrightnessChange", 0, "int", rw, minValue=-20, maxValue=20),
             _char(2, 14, "Resource", "/lights/1", "string", ["pr"]),
+            _char(2, 15, "StatusFault", 0, "uint8", ro, minValue=0, maxValue=1, validValues=[0, 1]),
         ]),
         # adaptive lighting plumbing, as on Hue and Wiz bulbs
         _service(3, 10, "Lightbulb", "Lightbulb", "Kitchen Lamp", [
@@ -151,6 +152,12 @@ class FakeHomebridge:
 
     def expire_tokens(self):
         self.tokens.clear()
+
+    def set_value(self, name, characteristic, value):
+        """Change a value behind the plugin's back, as a device plugin would."""
+        s = next(s for s in self.services if s["serviceName"] == name)
+        next(c for c in s["serviceCharacteristics"] if c["type"] == characteristic)["value"] = value
+        s["values"][characteristic] = value
 
     def find(self, uid):
         return next((s for s in self.services if s["uniqueId"] == uid), None)

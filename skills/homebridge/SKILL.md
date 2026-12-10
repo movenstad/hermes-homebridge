@@ -27,6 +27,17 @@ The `homebridge` toolset talks to the user's Homebridge UI API.
    so a match is not proof the device changed. Say "Homebridge reports" rather than claiming
    the light is physically off, and suggest a look when it matters.
 
+### Faults and stale values
+
+`fault: true` means the device reports StatusFault 1. With Hue and many other plugins that
+means unreachable, often a wall switch or a power cut. Its On, Brightness and other values are
+then the last known ones: say the device is unreachable instead of reporting them as current,
+and do not count a write to it as done.
+
+Without the flag, values can still be stale. When a device stops answering, Homebridge keeps
+its last values and the UI API does not say so ("No Response" in Apple Home is not passed
+through). If a value looks wrong or a change did not take, say that and suggest a look.
+
 Use `hb_get_accessory` before writing something unusual, to read min, max, step and valid values.
 Values in `hb_list_accessories` are cached by the Homebridge UI; `hb_get_accessory` asks
 Homebridge again, which is only as fresh as the device plugin behind it.
