@@ -1,0 +1,188 @@
+"""A stand-in for the Homebridge UI API, built from homebridge-config-ui-x 5.29 source.
+
+It mirrors the parts the plugin uses: login, Bearer auth with expiry, the accessory list,
+a single accessory, and PUT with the same type checks as AccessoriesService.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+USERNAME = "hermes"
+PASSWORD = "test-password"
+
+
+def _uid(aid: int, iid: int, typ: str) -> str:
+    return hashlib.sha256(f"0E:11:22:33:44:55|{aid}|{iid}|{typ}".encode()).hexdigest()
+
+
+def _char(aid, iid, typ, value, fmt, perms, **extra):
+    c = {
+        "aid": aid, "iid": iid, "uuid": "x", "type": typ, "serviceType": "", "serviceName": "",
+        "description": typ, "value": value, "format": fmt, "perms": perms,
+        "canRead": "pr" in perms, "canWrite": "pw" in perms, "ev": "ev" in perms,
+    }
+    c.update(extra)
+    return c
+
+
+def _service(aid, iid, typ, human, name, chars):
+    instance = {"name": "Homebridge 427E", "displayName": "Homebridge 427E", "ipAddress": "127.0.0.1",
+                "port": 51826, "username": "0E:11:22:33:44:55", "connectionFailedCount": 0,
+                "configurationNumber": "3"}
+    for c in chars:
+        c["serviceType"] = typ
+        c["serviceName"] = name
+    return {
+        "aid": aid, "iid": iid, "uuid": "x", "type": typ, "humanType": human, "serviceName": name,
+        "serviceCharacteristics": chars,
+        "accessoryInformation": {"Manufacturer": "Test", "Model": human, "Name": name},
+        "values": {c["type"]: c.get("value") for c in chars},
+        "instance": instance,
+        "uniqueId": _uid(aid, iid, typ),
+    }
+
+
+def initial_services():
+    rw = ["pr", "pw", "ev"]
+    ro = ["pr", "ev"]
+    return [
+        _service(2, 10, "Lightbulb", "Lightbulb", "Living Room Lamp", [
+            _char(2, 11, "On", False, "bool", rw),
+            _char(2, 12, "Brightness", 40, "int", rw, unit="percentage", minValue=0, maxValue=100, minStep=1),
+        ]),
+        _service(3, 10, "Lightbulb", "Lightbulb", "Kitchen Lamp", [
+            _char(3, 11, "On", True, "bool", rw),
+        ]),
+        _service(4, 10, "TemperatureSensor", "Temperature Sensor", "Office Temperature", [
+            _char(4, 11, "CurrentTemperature", 21.5, "float", ro, unit="celsius", minValue=-270, maxValue=100),
+        ]),
+        _service(5, 10, "LockMechanism", "Lock Mechanism", "Front Door", [
+            _char(5, 11, "LockCurrentState", 1, "uint8", ro, minValue=0, maxValue=3),
+            _char(5, 12, "LockTargetState", 1, "uint8", rw, minValue=0, maxValue=1),
+        ]),
+        _service(6, 10, "Thermostat", "Thermostat", "Hallway Thermostat", [
+            _char(6, 11, "CurrentTemperature", 20.0, "float", ro, unit="celsius"),
+            _char(6, 12, "TargetTemperature", 20.0, "float", rw, unit="celsius", minValue=10, maxValue=38, minStep=0.5),
+        ]),
+    ]
+
+
+class FakeHomebridge:
+    def __init__(self):
+        self.services = initial_services()
+        self.tokens: set[str] = set()
+        self.logins = 0
+        self.requests: list[tuple[str, str]] = []
+        self._n = 0
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def start(self):
+        self.thread.start()
+        return self
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def expire_tokens(self):
+        self.tokens.clear()
+
+    def find(self, uid):
+        return next((s for s in self.services if s["uniqueId"] == uid), None)
+
+    def _handler(self):
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, status, payload):
+                body = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _body(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                return json.loads(self.rfile.read(n) or b"{}")
+
+            def _authed(self):
+                auth = self.headers.get("Authorization") or ""
+                if not auth.startswith("Bearer ") or auth[7:] not in fake.tokens:
+                    self._send(401, {"message": "Unauthorized", "statusCode": 401})
+                    return False
+                return True
+
+            def do_POST(self):
+                fake.requests.append(("POST", self.path))
+                if self.path == "/api/auth/login":
+                    body = self._body()
+                    if body.get("username") == USERNAME and body.get("password") == PASSWORD:
+                        fake._n += 1
+                        fake.logins += 1
+                        tok = f"tok{fake._n}"
+                        fake.tokens.add(tok)
+                        return self._send(201, {"access_token": tok, "token_type": "Bearer", "expires_in": 28800})
+                    return self._send(403, {"message": "Username or password is incorrect.", "statusCode": 403})
+                self._send(404, {"message": "Not Found"})
+
+            def do_GET(self):
+                fake.requests.append(("GET", self.path))
+                if not self._authed():
+                    return
+                if self.path == "/api/accessories":
+                    return self._send(200, fake.services)
+                if self.path.startswith("/api/accessories/"):
+                    s = fake.find(self.path.rsplit("/", 1)[1])
+                    if not s:
+                        return self._send(400, {"message": "Service with uniqueId not found.", "statusCode": 400})
+                    return self._send(200, s)
+                self._send(404, {"message": "Not Found"})
+
+            def do_PUT(self):
+                fake.requests.append(("PUT", self.path))
+                if not self._authed():
+                    return
+                s = fake.find(self.path.rsplit("/", 1)[1])
+                if not s:
+                    return self._send(400, {"message": "Service not found.", "statusCode": 400})
+                body = self._body()
+                c = next((c for c in s["serviceCharacteristics"] if c["type"] == body.get("characteristicType")), None)
+                if not c or not c["canWrite"]:
+                    types = ", ".join(f"'{x['type']}'" for x in s["serviceCharacteristics"] if x["canWrite"])
+                    return self._send(400, {"message": f"Invalid characteristicType. Valid types are: {types}."})
+                v = body.get("value")
+                if c["format"].startswith("uint") or c["format"] == "int":
+                    try:
+                        v = int(v)
+                    except (TypeError, ValueError):
+                        return self._send(400, {"message": "Invalid value. The value must be a number."})
+                    if ("minValue" in c and v < c["minValue"]) or ("maxValue" in c and v > c["maxValue"]):
+                        return self._send(400, {"message": f"Invalid value. The value must be between {c.get('minValue')} and {c.get('maxValue')}."})
+                elif c["format"] == "float":
+                    v = float(v)
+                elif c["format"] == "bool":
+                    if isinstance(v, str):
+                        v = {"true": True, "1": True, "false": False, "0": False}.get(v.lower(), v)
+                    elif isinstance(v, (int, float)) and not isinstance(v, bool):
+                        v = v == 1
+                    if not isinstance(v, bool):
+                        return self._send(400, {"message": "Invalid value. The value must be a boolean (true or false)."})
+                c["value"] = v
+                s["values"][c["type"]] = v
+                self._send(200, copy.deepcopy(s))
+
+        return Handler

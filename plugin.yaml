@@ -1,0 +1,34 @@
+name: hermes-homebridge
+version: 0.1.0
+manifest_version: 2
+api_version: 1
+description: "Control Homebridge (HomeKit) accessories from Hermes: list, read and set lights, switches, sensors, thermostats and more through the Homebridge UI API."
+author: Martin Ovenstad
+homepage: https://github.com/movenstad/hermes-homebridge
+tags: [homebridge, homekit, smart-home]
+provides_tools:
+  - hb_list_accessories
+  - hb_get_accessory
+  - hb_set
+requires_env:
+  - name: HOMEBRIDGE_USERNAME
+    description: "Homebridge UI user for Hermes (a non-admin user without 2FA is enough)"
+  - name: HOMEBRIDGE_PASSWORD
+    description: "Password for that Homebridge UI user"
+    secret: true
+config_schema:
+  url:
+    type: str
+    default: ""
+    label: "Homebridge UI URL"
+    description: "For example http://192.168.1.77:8581. Empty uses HOMEBRIDGE_URL, then http://homebridge.local:8581."
+  allow_unsecure_actions:
+    type: bool
+    default: false
+    label: "Allow unlock, open and disarm"
+    description: "Lets the agent unlock locks, open garage doors and disarm security systems. Locking and closing always work."
+  timeout_seconds:
+    type: int
+    default: 25
+    label: "Request timeout (seconds)"
+    description: "Listing accessories can take a while on a Pi with many bridges."

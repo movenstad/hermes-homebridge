@@ -1,0 +1,441 @@
+"""Tool handlers and the logic behind the /homebridge command.
+
+Every handler takes ``(args, **kwargs)`` and returns a JSON string, errors included.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import threading
+from typing import Any, Callable, Optional
+
+from .client import HomebridgeClient, HomebridgeError
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_URL = "http://homebridge.local:8581"
+URL_ENV = "HOMEBRIDGE_URL"
+USER_ENV = "HOMEBRIDGE_USERNAME"
+PASSWORD_ENV = "HOMEBRIDGE_PASSWORD"
+
+_UNIQUE_ID = re.compile(r"^[0-9a-f]{64}$")
+
+# Writes that make the home less secure. Blocked unless the user turns on
+# plugins.entries.hermes-homebridge.settings.allow_unsecure_actions.
+#   LockTargetState:           0 = unsecured (unlock), 1 = secured
+#   TargetDoorState:           0 = open, 1 = closed (garage doors)
+#   SecuritySystemTargetState: 0 stay, 1 away, 2 night, 3 disarm
+_UNSECURE_WRITES: dict[str, set] = {
+    "LockTargetState": {0},
+    "TargetDoorState": {0},
+    "SecuritySystemTargetState": {3},
+}
+
+# Values that only describe the service, not its state.
+_SKIP_VALUES = {"Name", "ConfiguredName", "Identify"}
+
+
+# ------------------------------------------------------------------ settings
+
+
+def _get_secret(name: str) -> Optional[str]:
+    try:
+        from agent.secret_scope import get_secret
+    except Exception:  # outside Hermes (tests)
+        return os.environ.get(name)
+    return get_secret(name)
+
+
+class Settings:
+    """Reads the plugin's settings and secrets at call time, so edits apply without a restart."""
+
+    def __init__(self, ctx: Any = None):
+        self._ctx = ctx
+
+    def _config(self, key: str, default: Any) -> Any:
+        if self._ctx is None:
+            return default
+        try:
+            value = self._ctx.get_config(key, default=default)
+        except Exception:
+            return default
+        return default if value is None else value
+
+    @property
+    def url(self) -> str:
+        return (
+            str(self._config("url", "") or "").strip()
+            or (_get_secret(URL_ENV) or "").strip()
+            or DEFAULT_URL
+        )
+
+    @property
+    def username(self) -> str:
+        return (_get_secret(USER_ENV) or "").strip()
+
+    @property
+    def password(self) -> str:
+        return _get_secret(PASSWORD_ENV) or ""
+
+    @property
+    def allow_unsecure(self) -> bool:
+        value = self._config("allow_unsecure_actions", False)
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "on"}
+        return bool(value)
+
+    @property
+    def timeout(self) -> float:
+        try:
+            return max(3.0, float(self._config("timeout_seconds", 25)))
+        except (TypeError, ValueError):
+            return 25.0
+
+
+_clients: dict[str, HomebridgeClient] = {}
+_clients_lock = threading.Lock()
+
+
+def get_client(settings: Settings) -> HomebridgeClient:
+    """One client per (url, user, password), so the login token is reused across calls."""
+    url, user, password = settings.url, settings.username, settings.password
+    key = hashlib.sha256("\0".join((url, user, password)).encode()).hexdigest()
+    with _clients_lock:
+        client = _clients.get(key)
+        if client is None:
+            client = HomebridgeClient(url, user, password)
+            _clients[key] = client
+        client.timeout = settings.timeout
+        return client
+
+
+def credentials_present(settings: Optional[Settings] = None) -> bool:
+    settings = settings or Settings()
+    try:
+        return bool(settings.username and settings.password)
+    except Exception:
+        return False
+
+
+# ------------------------------------------------------------------ shaping
+
+
+def _bridge_name(service: dict) -> str:
+    inst = service.get("instance") or {}
+    return str(inst.get("displayName") or inst.get("name") or "")
+
+
+def _values(service: dict) -> dict:
+    out = {}
+    values = service.get("values")
+    if isinstance(values, dict) and values:
+        items = values.items()
+    else:
+        items = (
+            (c.get("type"), c.get("value"))
+            for c in service.get("serviceCharacteristics") or []
+            if c.get("canRead")
+        )
+    for key, value in items:
+        if key and key not in _SKIP_VALUES and value is not None:
+            out[key] = value
+    return out
+
+
+def summarize(service: dict) -> dict:
+    """Short form for listings."""
+    writable = [
+        c.get("type")
+        for c in service.get("serviceCharacteristics") or []
+        if c.get("canWrite") and c.get("type") not in _SKIP_VALUES
+    ]
+    row = {
+        "id": service.get("uniqueId"),
+        "name": service.get("serviceName"),
+        "type": service.get("humanType") or service.get("type"),
+        "values": _values(service),
+    }
+    if writable:
+        row["writable"] = writable
+    bridge = _bridge_name(service)
+    if bridge:
+        row["bridge"] = bridge
+    return row
+
+
+def detail(service: dict) -> dict:
+    """Long form for one accessory: every characteristic with its limits."""
+    chars = []
+    for c in service.get("serviceCharacteristics") or []:
+        if c.get("type") in _SKIP_VALUES:
+            continue
+        entry = {
+            "type": c.get("type"),
+            "value": c.get("value"),
+            "format": c.get("format"),
+            "read": bool(c.get("canRead")),
+            "write": bool(c.get("canWrite")),
+        }
+        for src, dst in (
+            ("unit", "unit"),
+            ("minValue", "min"),
+            ("maxValue", "max"),
+            ("minStep", "step"),
+            ("validValues", "valid_values"),
+        ):
+            if c.get(src) is not None:
+                entry[dst] = c.get(src)
+        if c.get("status"):
+            entry["not_responding"] = True
+        chars.append(entry)
+    info = service.get("accessoryInformation") or {}
+    out = {
+        "id": service.get("uniqueId"),
+        "name": service.get("serviceName"),
+        "type": service.get("humanType") or service.get("type"),
+        "bridge": _bridge_name(service),
+        "characteristics": chars,
+    }
+    meta = {k: info.get(k) for k in ("Manufacturer", "Model") if info.get(k)}
+    if meta:
+        out["device"] = meta
+    return out
+
+
+def _visible(services: list) -> list:
+    return [
+        s for s in services
+        if isinstance(s, dict) and not s.get("hidden") and s.get("uniqueId")
+    ]
+
+
+def _matches(service: dict, query: str) -> bool:
+    q = query.lower()
+    hay = " ".join(
+        str(x or "") for x in (
+            service.get("serviceName"),
+            service.get("humanType"),
+            service.get("type"),
+            (service.get("accessoryInformation") or {}).get("Name"),
+            _bridge_name(service),
+        )
+    ).lower()
+    return all(part in hay for part in q.split())
+
+
+def resolve(client: HomebridgeClient, accessory: str) -> tuple[Optional[dict], Optional[dict]]:
+    """Turn a uniqueId or a name into one service from the list.
+
+    Returns ``(service, None)`` on a single match, or ``(None, error_payload)``.
+    """
+    accessory = (accessory or "").strip()
+    if not accessory:
+        return None, {"error": "No accessory given. Pass its id or name."}
+    services = _visible(client.list_services())
+    if _UNIQUE_ID.match(accessory.lower()):
+        for s in services:
+            if s.get("uniqueId") == accessory.lower():
+                return s, None
+        return None, {"error": f"No accessory with id {accessory}."}
+    exact = [s for s in services if str(s.get("serviceName", "")).lower() == accessory.lower()]
+    if len(exact) == 1:
+        return exact[0], None
+    candidates = exact or [s for s in services if _matches(s, accessory)]
+    if len(candidates) == 1:
+        return candidates[0], None
+    if not candidates:
+        return None, {
+            "error": f"No accessory matches '{accessory}'. Call hb_list_accessories to see the names."
+        }
+    return None, {
+        "error": f"'{accessory}' matches {len(candidates)} accessories. Use one of these ids.",
+        "candidates": [summarize(s) for s in candidates[:20]],
+    }
+
+
+def _coerce(value: Any) -> Any:
+    """Accept the strings a model tends to send ("true", "50", "21.5")."""
+    if isinstance(value, str):
+        v = value.strip()
+        low = v.lower()
+        if low in {"true", "on", "yes"}:
+            return True
+        if low in {"false", "off", "no"}:
+            return False
+        try:
+            return int(v)
+        except ValueError:
+            pass
+        try:
+            return float(v)
+        except ValueError:
+            return v
+    return value
+
+
+def _is_unsecure(characteristic: str, value: Any) -> bool:
+    blocked = _UNSECURE_WRITES.get(characteristic)
+    if not blocked:
+        return False
+    if isinstance(value, bool):
+        value = int(value)
+    try:
+        return int(value) in blocked
+    except (TypeError, ValueError):
+        return False
+
+
+# ------------------------------------------------------------------ handlers
+
+
+def _ok(payload: Any) -> str:
+    return json.dumps(payload, ensure_ascii=False, default=str)
+
+
+def _err(exc: Exception) -> str:
+    return json.dumps({"error": str(exc)}, ensure_ascii=False)
+
+
+def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
+    def list_accessories(args: dict, **kwargs) -> str:
+        try:
+            client = get_client(settings)
+            services = _visible(client.list_services())
+            query = str((args or {}).get("query") or "").strip()
+            if query:
+                services = [s for s in services if _matches(s, query)]
+            rows = [summarize(s) for s in services]
+            rows.sort(key=lambda r: (str(r.get("type")), str(r.get("name"))))
+            if not rows and not query:
+                return _ok({
+                    "count": 0,
+                    "accessories": [],
+                    "note": "Homebridge returned no accessories. Accessory control needs Homebridge "
+                            "in insecure mode (Homebridge UI > Settings).",
+                })
+            return _ok({"count": len(rows), "accessories": rows})
+        except HomebridgeError as exc:
+            return _err(exc)
+        except Exception as exc:  # never raise into the agent loop
+            logger.exception("hb_list_accessories failed")
+            return _err(exc)
+
+    def get_accessory(args: dict, **kwargs) -> str:
+        try:
+            client = get_client(settings)
+            service, error = resolve(client, str((args or {}).get("accessory") or ""))
+            if error:
+                return _ok(error)
+            fresh = client.get_service(service["uniqueId"])
+            return _ok(detail(fresh if isinstance(fresh, dict) else service))
+        except HomebridgeError as exc:
+            return _err(exc)
+        except Exception as exc:
+            logger.exception("hb_get_accessory failed")
+            return _err(exc)
+
+    def set_characteristic(args: dict, **kwargs) -> str:
+        try:
+            args = args or {}
+            characteristic = str(args.get("characteristic") or "").strip()
+            if not characteristic:
+                return _ok({"error": "No characteristic given (for example On, Brightness, TargetTemperature)."})
+            if "value" not in args:
+                return _ok({"error": "No value given."})
+            value = _coerce(args.get("value"))
+            client = get_client(settings)
+            service, error = resolve(client, str(args.get("accessory") or ""))
+            if error:
+                return _ok(error)
+            writable = {
+                c.get("type"): c for c in service.get("serviceCharacteristics") or [] if c.get("canWrite")
+            }
+            if characteristic not in writable:
+                match = [t for t in writable if t and t.lower() == characteristic.lower()]
+                if match:
+                    characteristic = match[0]
+                else:
+                    return _ok({
+                        "error": f"{service.get('serviceName')} has no writable '{characteristic}'.",
+                        "writable": sorted(t for t in writable if t),
+                    })
+            if _is_unsecure(characteristic, value) and not settings.allow_unsecure:
+                return _ok({
+                    "error": f"Refused: setting {characteristic} to {value!r} would unlock, open or disarm "
+                             f"'{service.get('serviceName')}'. This plugin blocks that by default. The user "
+                             "can allow it with: hermes config set "
+                             "plugins.entries.hermes-homebridge.settings.allow_unsecure_actions true",
+                    "blocked": True,
+                })
+            before = (service.get("values") or {}).get(characteristic)
+            updated = client.set_characteristic(service["uniqueId"], characteristic, value)
+            after = None
+            if isinstance(updated, dict):
+                after = (updated.get("values") or {}).get(characteristic)
+                if after is None:
+                    for c in updated.get("serviceCharacteristics") or []:
+                        if c.get("type") == characteristic:
+                            after = c.get("value")
+            return _ok({
+                "success": True,
+                "accessory": service.get("serviceName"),
+                "id": service.get("uniqueId"),
+                "characteristic": characteristic,
+                "requested": value,
+                "before": before,
+                "now": after,
+                "values": _values(updated) if isinstance(updated, dict) else None,
+            })
+        except HomebridgeError as exc:
+            return _err(exc)
+        except Exception as exc:
+            logger.exception("hb_set failed")
+            return _err(exc)
+
+    return {
+        "hb_list_accessories": list_accessories,
+        "hb_get_accessory": get_accessory,
+        "hb_set": set_characteristic,
+    }
+
+
+# ------------------------------------------------------------------ /homebridge
+
+
+def _fmt_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, float):
+        return f"{value:g}"
+    return str(value)
+
+
+def slash_command(settings: Settings, raw_args: str) -> str:
+    """/homebridge         -> every accessory, one line each
+    /homebridge <name>  -> accessories whose name or type matches
+    """
+    if not credentials_present(settings):
+        return (
+            "Homebridge is not configured. Add HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD "
+            "to ~/.hermes/.env, then try again."
+        )
+    query = (raw_args or "").strip()
+    try:
+        services = _visible(get_client(settings).list_services())
+    except HomebridgeError as exc:
+        return f"Homebridge: {exc}"
+    if query:
+        services = [s for s in services if _matches(s, query)]
+    if not services:
+        return f"No accessories match '{query}'." if query else "Homebridge returned no accessories."
+    lines = []
+    for s in sorted(services, key=lambda s: (str(s.get("humanType")), str(s.get("serviceName")))):
+        vals = ", ".join(f"{k} {_fmt_value(v)}" for k, v in _values(s).items())
+        lines.append(f"- {s.get('serviceName')} ({s.get('humanType')}): {vals or 'no readable state'}")
+    count = len(services)
+    head = f"Homebridge at {settings.url}, {count} {'accessory' if count == 1 else 'accessories'}"
+    return head + ("" if not query else f" matching '{query}'") + "\n" + "\n".join(lines)
