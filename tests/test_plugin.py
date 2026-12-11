@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import ssl
 import sys
 from pathlib import Path
 
@@ -707,6 +708,15 @@ def test_https_url_for_plain_http_server(server):
     ctx.config["url"] = f"https://127.0.0.1:{fake.port}"
     out = call(ctx, "hb_list_accessories")
     assert "plain HTTP" in out["error"]
+
+
+def test_plain_http_hint_for_old_and_new_openssl():
+    """OpenSSL words the same mix-up differently by version; the hint must follow both."""
+    from hermes_homebridge.client import _tls_hint
+    for text in ("[SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1000)",
+                 "[SSL: RECORD_LAYER_FAILURE] record layer failure (_ssl.c:1085)"):
+        assert "plain HTTP" in _tls_hint(ssl.SSLError(1, text))
+    assert _tls_hint(ssl.SSLError(1, "[SSL] handshake failure")) == ""
 
 
 def test_ui_without_authentication(server, monkeypatch):
