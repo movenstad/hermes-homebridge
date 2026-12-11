@@ -65,8 +65,9 @@ HB_SET = {
         "3 auto, TargetPosition=0-100 (blinds), RotationSpeed=0-100, Active 0/1 (power for fans, "
         "purifiers, heater coolers, TVs; opens valves), ActiveIdentifier (TV input), RemoteKey, "
         "Mute/VolumeSelector (TV speaker), LockTargetState 1 lock/0 unlock, TargetDoorState "
-        "1 close/0 open. Call once per characteristic. Unlocking, opening garage doors and "
-        "disarming alarms are blocked unless the user allowed them."
+        "1 close/0 open. Call once per characteristic; for several changes at once (a room's "
+        "lights) use hb_set_many. Unlocking, opening garage doors and disarming alarms are "
+        "blocked unless the user allowed them."
     ),
     "parameters": {
         "type": "object",
@@ -88,5 +89,50 @@ HB_SET = {
             },
         },
         "required": ["accessory", "characteristic", "value"],
+    },
+}
+
+HB_SET_MANY = {
+    "name": "hb_set_many",
+    "description": (
+        "Make several changes in one call, for example turn off every light in a room. Find the "
+        "accessories with hb_list_accessories first (room or query) and name each one here; "
+        "this tool does not pick accessories by room. Characteristics and values are the same "
+        "as for hb_set. If any name matches nothing or several accessories, nothing is written "
+        "and the problems come back. Otherwise the changes run in order, each with its own "
+        "result: status done, failed, blocked (unlock/open/disarm not allowed), skipped_fault "
+        "(the device reports a fault, so no write was sent) or not_started (time ran out; send "
+        "those again). differs: true means the read-back does not show the requested value yet. "
+        "At most 20 changes per call."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "changes": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "description": "The changes, run in this order.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "accessory": {
+                            "type": "string",
+                            "description": "Accessory id from hb_list_accessories, or any of its names.",
+                        },
+                        "characteristic": {
+                            "type": "string",
+                            "description": "HomeKit characteristic type, for example On, Brightness.",
+                        },
+                        "value": {
+                            "type": ["boolean", "number", "string"],
+                            "description": "New value.",
+                        },
+                    },
+                    "required": ["accessory", "characteristic", "value"],
+                },
+            },
+        },
+        "required": ["changes"],
     },
 }

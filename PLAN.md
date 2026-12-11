@@ -22,42 +22,24 @@ guessed.
 | 0.6.0 | Skill covers climate, blinds, locks, security, water and TV values (checked against HAP-NodeJS); `hb_get_accessory` on a Television lists `inputs` and `speaker`. Only covered by the fake server so far |
 | 0.6.1 | Hints and docs name the Homebridge host instead of assuming a Raspberry Pi |
 | 0.6.2 | Code split into `Accessory`, `Home`, `write()` and `connect()` (see AGENTS.md). Values for string characteristics stay strings; one accessory list request per call; `/homebridge` never raises |
+| 0.7.0 | `hb_set_many`: up to 20 named changes in one call, in order. All names resolved before any write; one result per change (`done`, `failed`, `blocked`, `skipped_fault`, `not_started`); faulted accessories skipped; no new write after 300 s. Accessories are named one by one, never picked by room. Only covered by the fake server so far |
 
 ## Next
 
-### 1. Switch a room or several accessories in one call
-
-"Turn off the office lights" takes one `hb_set` per light today.
-
-Proposal: give `hb_set` optional `room` and `accessories` (list) parameters as alternatives to
-`accessory`, plus an optional `type` filter (for example `Lightbulb`, so the office fan is
-left alone).
-
-- Build it from what is there: `Home.select` (add the `type` filter there) picks the
-  accessories, then one `write()` per accessory. `write()` already returns an outcome instead
-  of raising, and holds the guard.
-- Apply the characteristic to every match that has it writable. Report one result per
-  accessory (`accessory`, `now`, `error`) and a summary; one failure must not stop the rest.
-- Run the unlock/open/disarm guard per accessory. A blocked one is reported, the rest go ahead.
-- Skip accessories with `fault: true` and say so, rather than reporting them as switched.
-- Keep the skill rule: list first and confirm before switching more than a handful.
-- Writes go one after another, not in parallel, to stay gentle on small hosts: the UI reloads
-  every accessory from the bridges on each PUT (`setAccessoryCharacteristic` in
-  `accessories.service.ts`). Watch the total time against `timeout_seconds`.
-- Tests: mixed room (lights and a lock), one PUT failing, a faulted accessory, the `type` filter.
-
-### 2. Scenes
+### 1. Scenes
 
 Named sets of settings run with one call, for example "movie": cinema lights off, TV on.
 
 - Store them in plugin config (`settings.scenes`), a list of `{accessory, characteristic,
-  value}` per scene name, so they survive updates and need no files.
-- New tool `hb_scene` (list, run) and `/homebridge scene <name>`. Running reuses the batch code
-  from step 1, including the guard.
+  value}` per scene name, so they survive updates and need no files. That is the shape of
+  `hb_set_many`'s `changes`, so a scene is a saved batch.
+- New tool `hb_scene` (list, run) and `/homebridge scene <name>`. Running calls
+  `write_batch()` in `batch.py`, so name checks, the guard, fault skips and the time limit
+  come with it.
 - Open question: let the agent create scenes, or only the user through `hermes config set`?
   Leaning towards user-only, since scenes can include unlocking.
 
-### 3. Push events
+### 2. Push events
 
 Let a state change (motion, door opened, leak) wake the agent instead of polling.
 

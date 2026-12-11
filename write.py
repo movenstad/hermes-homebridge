@@ -1,9 +1,10 @@
 """Writing one characteristic on one accessory.
 
-``write()`` is the only code that sends a PUT, so every write path (``hb_set`` today, batches
-and scenes later) gets the same name matching, value coercion, unlock/open/disarm guard and
-read-back. It never raises for Homebridge errors; it returns the outcome, so a caller that
-writes to many accessories can report each one.
+``write()`` is the only code that sends a PUT, so every write path (``hb_set``, batches in
+``batch.py``, scenes later) gets the same name matching, value coercion, unlock/open/disarm
+guard and read-back. ``write_and_read_back()`` is the same write that also hands back the
+updated accessory. Neither raises for Homebridge errors; they return the outcome, so a caller
+that writes to many accessories can report each one.
 """
 
 from __future__ import annotations
@@ -68,6 +69,26 @@ def is_unsecure(characteristic: str, value: Any) -> bool:
         return False
 
 
+def writable_name(acc: Accessory, characteristic: str) -> str:
+    """The accessory's own spelling of a writable characteristic, matched case-insensitively,
+    or "" when it has none by that name."""
+    writable = acc.writable()
+    name = characteristic.strip()
+    if name in writable:
+        return name
+    return next((t for t in writable if t.lower() == name.lower()), "")
+
+
+def requested(acc: Accessory, characteristic: str, value: Any) -> Any:
+    """The value as ``write()`` would send it, reported the way read-backs are (bools as
+    true/false). Unchanged when the accessory has no such writable characteristic."""
+    name = writable_name(acc, characteristic)
+    if not name:
+        return value
+    fmt = acc.writable()[name].get("format")
+    return normalize(fmt, coerce(value, fmt))
+
+
 def write(
     client: HomebridgeClient,
     acc: Accessory,
@@ -79,16 +100,27 @@ def write(
     """Set one characteristic and read it back. Returns the tool's answer for this accessory:
     ``success`` with ``before`` and ``now``, or an ``error`` (not writable, ``blocked`` by the
     guard, or refused by Homebridge)."""
+    return write_and_read_back(client, acc, characteristic, value, allow_unsecure=allow_unsecure)[0]
+
+
+def write_and_read_back(
+    client: HomebridgeClient,
+    acc: Accessory,
+    characteristic: str,
+    value: Any,
+    *,
+    allow_unsecure: bool,
+) -> tuple[dict, Accessory]:
+    """``write()``, plus the accessory as the read-back shows it (``acc`` itself when there was
+    no read-back), so a batch can start the next change to it from there."""
     writable = acc.writable()
-    name = characteristic.strip()
-    if name not in writable:
-        # match case-insensitively before the guard, so "locktargetstate" is guarded too
-        name = next((t for t in writable if t.lower() == name.lower()), "")
+    name = writable_name(acc, characteristic)
+    # matched case-insensitively before the guard, so "locktargetstate" is guarded too
     if not name:
         return {
             "error": f"{acc.name} has no writable '{characteristic}'.",
             "writable": sorted(acc.settable()),
-        }
+        }, acc
     fmt = writable[name].get("format")
     value = coerce(value, fmt)
     if is_unsecure(name, value) and not allow_unsecure:
@@ -97,12 +129,12 @@ def write(
                      f"'{acc.name}'. This plugin blocks that by default. The user can allow it "
                      f"with: hermes config set {CONFIG_PATH}.allow_unsecure_actions true",
             "blocked": True,
-        }
+        }, acc
     before = acc.value(name)
     try:
         updated = acc.refreshed(client.set_characteristic(acc.id, name, value))
     except HomebridgeError as exc:
-        return {"error": str(exc), "accessory": acc.name, "id": acc.id, "characteristic": name}
+        return {"error": str(exc), "accessory": acc.name, "id": acc.id, "characteristic": name}, acc
     read_back = updated is not acc
     out = {
         "success": True,
@@ -118,4 +150,4 @@ def write(
     if updated.fault:
         out["fault"] = True
         out["fault_note"] = FAULT_NOTE
-    return out
+    return out, updated

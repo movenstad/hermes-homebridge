@@ -156,6 +156,9 @@ class FakeHomebridge:
         self.tokens: dict[str, str] = {}
         self.logins = 0
         self.requests: list[tuple[str, str]] = []
+        # Called with the service after each accepted PUT, before the answer is built: a
+        # stand-in for what the device plugin does meanwhile (for example set StatusFault).
+        self.after_put = None
         self._n = 0
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         if tls:
@@ -295,6 +298,8 @@ class FakeHomebridge:
                     v = int(v)  # stored and read back from HAP as 1/0
                 c["value"] = v
                 s["values"][c["type"]] = v
+                if fake.after_put:
+                    fake.after_put(s)
                 self._send(200, copy.deepcopy(s))
 
         return Handler

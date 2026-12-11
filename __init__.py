@@ -1,8 +1,7 @@
 """hermes-homebridge: control Homebridge accessories from Hermes.
 
-Talks to the Homebridge UI (homebridge-config-ui-x) REST API. Registers three tools in
-the ``homebridge`` toolset, the
-``/homebridge`` slash command and a bundled skill.
+Talks to the Homebridge UI (homebridge-config-ui-x) REST API. Registers four tools in the
+``homebridge`` toolset, the ``/homebridge`` slash command and a bundled skill.
 """
 
 from __future__ import annotations
@@ -30,6 +29,7 @@ def register(ctx):
         (schemas.HB_LIST_ACCESSORIES, "🏠"),
         (schemas.HB_GET_ACCESSORY, "🏠"),
         (schemas.HB_SET, "💡"),
+        (schemas.HB_SET_MANY, "💡"),
     ):
         ctx.register_tool(
             name=schema["name"],

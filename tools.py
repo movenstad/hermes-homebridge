@@ -1,6 +1,7 @@
 """Tool handlers and the /homebridge command.
 
-Each handler picks accessories through a ``Home``, writes through ``write()``, and turns the
+Each handler picks accessories through a ``Home``, writes through ``write()`` (one change) or
+``write_batch()`` (several, each through ``write()``), and turns the
 result into the JSON string the agent reads. Errors take one path: ``_tool`` turns every
 exception into ``{"error": ...}``, so nothing raises into the agent loop.
 """
@@ -11,6 +12,7 @@ import json
 import logging
 from typing import Any, Callable
 
+from .batch import write_batch
 from .client import HomebridgeError, connect
 from .home import Home, ToolError
 from .settings import CONFIG_PATH, Settings, is_configured
@@ -78,10 +80,14 @@ def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
         acc = h.find(_arg(args, "accessory"))
         return write(h.client, acc, characteristic, args["value"], allow_unsecure=settings.allow_unsecure)
 
+    def set_many(args: dict) -> dict:
+        return write_batch(home(), args.get("changes"), allow_unsecure=settings.allow_unsecure)
+
     return {
         "hb_list_accessories": _tool("hb_list_accessories", list_accessories),
         "hb_get_accessory": _tool("hb_get_accessory", get_accessory),
         "hb_set": _tool("hb_set", set_characteristic),
+        "hb_set_many": _tool("hb_set_many", set_many),
     }
 
 
