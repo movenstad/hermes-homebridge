@@ -59,8 +59,6 @@ Let a state change (motion, door opened, leak) wake the agent instead of polling
 - The UI layout has a per-user `hidden` flag. Decide whether hidden accessories should be left
   out of listings (they still need to be reachable by id).
 - `StatusActive: false` means a sensor is not working. Consider folding it into `fault`.
-- A CI workflow that runs pytest on pull requests. Needs a maintainer to add it under
-  `.github/workflows/`.
 - Before the repository goes public: the early history contains values from a real install, so
   publish from a fresh history.
 

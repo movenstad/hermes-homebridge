@@ -160,6 +160,9 @@ hermes plugins validate .
 hermes plugins doctor . --ci
 ```
 
+CI runs the same three on every pull request: pytest on Python 3.11 to 3.14, and the plugin
+checks against hermes-agent `main`.
+
 `tests/fake_homebridge.py` copies the request handling of homebridge-config-ui-x 5.29
 (password and no-auth login, 2FA refusal, Bearer auth, the accessory list, room layouts, and
 the PUT type checks). It can serve HTTPS with `tests/tls/`, a throwaway self-signed

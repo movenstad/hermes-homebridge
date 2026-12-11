@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: pytest (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # the Python versions hermes-agent supports (requires-python >=3.11,<3.15)
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install pytest
+      - run: python -m pytest -q
+
+  plugin:
+    name: hermes plugins validate and doctor
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          # hermes-agent pins its dependencies for Python 3.14 only
+          python-version: "3.14"
+      # The PyPI release (0.19.0) has no `plugins validate` or `doctor` yet, so use main.
+      # A failure here can come from a change in Hermes rather than in this plugin.
+      - run: python -m pip install "hermes-agent @ git+https://github.com/NousResearch/hermes-agent"
+      - name: hermes plugins validate
+        env:
+          HERMES_HOME: ${{ runner.temp }}/hermes-home
+        run: hermes plugins validate .
+      - name: hermes plugins doctor
+        env:
+          HERMES_HOME: ${{ runner.temp }}/hermes-home
+        run: hermes plugins doctor . --ci

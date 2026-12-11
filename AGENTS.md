@@ -36,7 +36,13 @@ hermes plugins doctor . --ci
 ```
 
 Without a hermes CLI, run the last two from a throwaway hermes-agent checkout with a temporary
-`HERMES_HOME`. Run them whenever `plugin.yaml` or `register()` changes.
+`HERMES_HOME`. Run them whenever `plugin.yaml` or `register()` changes. hermes-agent needs
+Python 3.14 for its dependencies, and the PyPI release has no `plugins validate` yet, so
+install it from git.
+
+CI (`.github/workflows/ci.yml`) runs all three on every pull request and push to `main`:
+pytest on Python 3.11 to 3.14, then validate and doctor against hermes-agent `main`. If only
+the plugin job fails, check whether Hermes changed before changing the plugin.
 
 ## Workflow
 
