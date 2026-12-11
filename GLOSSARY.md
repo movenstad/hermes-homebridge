@@ -1,0 +1,38 @@
+# Glossary
+
+Words this project uses with one meaning. Code, tests, docs and issues use them this way.
+
+**Accessory**: one service from `GET /api/accessories`, as the plugin shows it, together with
+the room and UI name the layout gives it. A lamp is one accessory. A TV is several: the
+Television, its speaker and each input. The `Accessory` class in `accessory.py`.
+_Avoid_: device (one device can be several accessories), service (only for the raw HAP term).
+
+**Characteristic**: one value of an accessory, by its HAP type name, such as `On`,
+`Brightness` or `LockTargetState`.
+
+**Home**: the accessories as one tool call sees them, with their rooms. Read once per call.
+Finding one accessory by name and selecting several by room or query both happen here. The
+`Home` class in `home.py`.
+
+**Room**: a room from the Homebridge UI layout of the UI user Hermes logs in as. Apple Home
+rooms never reach Homebridge. A layout with only the default room has no rooms.
+
+**UI name**: the `customName` an accessory was given on the Homebridge UI's Accessories page.
+
+**Configured name**: the `ConfiguredName` characteristic, which Apple Home writes back when an
+accessory is renamed there (TVs and their inputs always have it).
+
+**Other names**: the configured name and the UI name, when they differ from the service name.
+Each one finds the accessory.
+
+**Fault**: `StatusFault` is 1. The values are the last known ones and may be stale. HomeKit's
+"No Response" is not visible through the UI API, so no fault does not prove the device answers.
+
+**Write**: setting one characteristic on one accessory and reading it back, through `write()` in
+`write.py`. Every write goes through it.
+
+**Guard**: the refusal to unlock, open or disarm unless the user turned on
+`allow_unsecure_actions`. Part of every write.
+
+**Connection**: the client for the current settings, with its login token and TLS setup, from
+`connect()` in `client.py`. Shared by calls with the same settings.

@@ -21,6 +21,7 @@ guessed.
 | 0.5.0 | `fault: true` from `StatusFault 1`, with a note that values may be stale |
 | 0.6.0 | Skill covers climate, blinds, locks, security, water and TV values (checked against HAP-NodeJS); `hb_get_accessory` on a Television lists `inputs` and `speaker`. Only covered by the fake server so far |
 | 0.6.1 | Hints and docs name the Homebridge host instead of assuming a Raspberry Pi |
+| 0.6.2 | Code split into `Accessory`, `Home`, `write()` and `connect()` (see AGENTS.md). Values for string characteristics stay strings; one accessory list request per call; `/homebridge` never raises |
 
 ## Next
 
@@ -32,13 +33,17 @@ Proposal: give `hb_set` optional `room` and `accessories` (list) parameters as a
 `accessory`, plus an optional `type` filter (for example `Lightbulb`, so the office fan is
 left alone).
 
+- Build it from what is there: `Home.select` (add the `type` filter there) picks the
+  accessories, then one `write()` per accessory. `write()` already returns an outcome instead
+  of raising, and holds the guard.
 - Apply the characteristic to every match that has it writable. Report one result per
   accessory (`accessory`, `now`, `error`) and a summary; one failure must not stop the rest.
 - Run the unlock/open/disarm guard per accessory. A blocked one is reported, the rest go ahead.
 - Skip accessories with `fault: true` and say so, rather than reporting them as switched.
 - Keep the skill rule: list first and confirm before switching more than a handful.
-- Writes go one after another, not in parallel, to stay gentle on small hosts. Watch the total time
-  against `timeout_seconds`.
+- Writes go one after another, not in parallel, to stay gentle on small hosts: the UI reloads
+  every accessory from the bridges on each PUT (`setAccessoryCharacteristic` in
+  `accessories.service.ts`). Watch the total time against `timeout_seconds`.
 - Tests: mixed room (lights and a lock), one PUT failing, a faulted accessory, the `type` filter.
 
 ### 2. Scenes
