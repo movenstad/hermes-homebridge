@@ -1,0 +1,299 @@
+"""One accessory as the plugin sees it: a service from the Homebridge UI API plus what the UI
+layout adds (room, UI name).
+
+Everything that knows the shape of a service from ``GET /api/accessories`` lives here: where
+a value is read from, which characteristics are plumbing, how bools are reported, which names
+the accessory goes by, and the list and detail forms the tools return.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Optional
+
+# Values that only describe the service, not its state.
+_SKIP_VALUES = {"Name", "ConfiguredName", "Identify"}
+
+# Services the UI's Accessories page hides too (hiddenTypes in its accessories.service.ts),
+# minus InputSource, whose names the agent needs to switch TV inputs.
+_HIDDEN_SERVICE_TYPES = {
+    "ProtocolInformation", "LockManagement", "CameraRTPStreamManagement",
+    "NFCAccess", "BridgedNode", "History",
+}
+
+# HAP plumbing with no meaning to a person: binary TLV blobs (transition setup, camera and
+# NFC config) and the transition counter that goes with them. Hidden everywhere.
+_INTERNAL_FORMATS = {"tlv8", "data"}
+_INTERNAL_TYPES = {"CharacteristicValueActiveTransitionCount"}
+
+# Left out of listings only, still shown in the detail. homebridge-hue adds the first two:
+# Resource is the bridge's own path (/lights/1), BrightnessChange a relative dimmer that always
+# reads 0. StatusFault becomes the "fault" flag instead.
+_LIST_SKIP = {"Resource", "BrightnessChange", "StatusFault"}
+
+FAULT_NOTE = (
+    "The device reports a fault (StatusFault 1). For many plugins, Hue among them, that means "
+    "it is unreachable, for example powered off at the wall. Its other values are the last "
+    "known ones and may be stale."
+)
+
+
+def _internal(typ: Any, fmt: Any) -> bool:
+    return typ in _SKIP_VALUES or typ in _INTERNAL_TYPES or fmt in _INTERNAL_FORMATS
+
+
+def normalize(fmt: Any, value: Any) -> Any:
+    """HAP sends bool characteristics as 1/0. Report them as true/false, like the input."""
+    if fmt == "bool" and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return bool(value)
+    return value
+
+
+def _int_or_none(value: Any) -> Optional[int]:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _word_in(part: str, hay: str) -> bool:
+    # "lights" should find a Lightbulb, "lamps" a lamp
+    return part in hay or (len(part) > 3 and part.endswith("s") and part[:-1] in hay)
+
+
+class Accessory:
+    """A service from the UI API. ``room`` and ``ui_name`` are set from the UI layout, if read.
+
+    Names: Homebridge names a service after its HAP Name characteristic, set by the device
+    plugin. Renaming in Apple Home mostly stays inside HomeKit. Two other names do reach
+    Homebridge: ConfiguredName, which Apple Home writes back where the service has it (TVs and
+    their inputs always do, some plugins add it to other services), and customName from the
+    Homebridge UI's Accessories page (``ui_name``). Apple Home rooms never reach Homebridge.
+    """
+
+    def __init__(self, raw: dict, room: str = "", ui_name: str = ""):
+        self.raw = raw
+        self.room = room
+        self.ui_name = ui_name
+
+    @staticmethod
+    def visible(services: Any) -> list["Accessory"]:
+        """The services worth showing, as the UI's Accessories page shows them."""
+        return [
+            Accessory(s) for s in services or []
+            if isinstance(s, dict) and not s.get("hidden") and s.get("uniqueId")
+            and s.get("type") not in _HIDDEN_SERVICE_TYPES
+        ]
+
+    def refreshed(self, raw: Any) -> "Accessory":
+        """The same accessory with newer data from the API, keeping room and UI name."""
+        return Accessory(raw, self.room, self.ui_name) if isinstance(raw, dict) else self
+
+    # ---------------------------------------------------------------- identity
+
+    @property
+    def id(self) -> str:
+        return str(self.raw.get("uniqueId") or "")
+
+    @property
+    def name(self) -> str:
+        return str(self.raw.get("serviceName") or "")
+
+    @property
+    def hap_type(self) -> str:
+        """The HAP service type, for example Lightbulb or InputSource."""
+        return str(self.raw.get("type") or "")
+
+    @property
+    def type(self) -> str:
+        """The type as the UI shows it, for example Lightbulb or Input Source."""
+        return str(self.raw.get("humanType") or self.raw.get("type") or "")
+
+    @property
+    def bridge(self) -> str:
+        inst = self.raw.get("instance") or {}
+        return str(inst.get("displayName") or inst.get("name") or "")
+
+    def same_device(self, other: "Accessory") -> bool:
+        """Services on the same HAP accessory of the same bridge, like a TV and its inputs."""
+        bridge = lambda a: (a.raw.get("instance") or {}).get("username")  # noqa: E731
+        return self.raw.get("aid") == other.raw.get("aid") and bridge(self) == bridge(other)
+
+    def is_layout_entry(self, entry: dict) -> bool:
+        """Same order as the UI's servicesMatch(): nameBasedUniqueId, uniqueId, then name fields."""
+        raw = self.raw
+        bridge = (raw.get("instance") or {}).get("username")
+        uid = self.id
+        if raw.get("protocol") == "matter" or uid.startswith("matter:"):
+            return entry.get("uniqueId") == uid and entry.get("bridge") == bridge
+        if entry.get("nameBasedUniqueId") and raw.get("nameBasedUniqueId"):
+            return entry["nameBasedUniqueId"] == raw["nameBasedUniqueId"]
+        if uid and entry.get("uniqueId") == uid:
+            return True
+        return (
+            entry.get("name") == raw.get("serviceName")
+            and entry.get("serial") == (raw.get("accessoryInformation") or {}).get("Serial Number")
+            and entry.get("bridge") == bridge
+            and entry.get("uuid") == raw.get("uuid")
+        )
+
+    # ---------------------------------------------------------------- values
+
+    def _characteristics(self) -> list:
+        return [c for c in self.raw.get("serviceCharacteristics") or [] if isinstance(c, dict)]
+
+    def _formats(self) -> dict:
+        return {c.get("type"): c.get("format") for c in self._characteristics() if c.get("type")}
+
+    def value(self, typ: str) -> Any:
+        """Current value of one characteristic, bools as true/false. The ``values`` map first,
+        then the characteristic itself, since the UI fills both from the same read."""
+        value = (self.raw.get("values") or {}).get(typ)
+        fmt = None
+        for c in self._characteristics():
+            if c.get("type") == typ:
+                fmt = c.get("format")
+                if value is None:
+                    value = c.get("value")
+                break
+        return normalize(fmt, value)
+
+    def state(self) -> dict:
+        """Current state for listings: no plumbing, no listing-only noise."""
+        formats = self._formats()
+        values = self.raw.get("values")
+        if isinstance(values, dict) and values:
+            items = values.items()
+        else:
+            items = ((c.get("type"), c.get("value")) for c in self._characteristics() if c.get("canRead"))
+        out = {}
+        for key, value in items:
+            if not key or value is None or key in _LIST_SKIP or _internal(key, formats.get(key)):
+                continue
+            out[key] = normalize(formats.get(key), value)
+        return out
+
+    @property
+    def fault(self) -> bool:
+        """StatusFault 1 (general fault). It is the only fault signal the UI API passes on: when a
+        device does not answer at all (HomeKit's "No Response"), hap-client keeps the last values
+        without saying so."""
+        return _int_or_none(self.value("StatusFault")) == 1
+
+    def writable(self) -> dict[str, dict]:
+        """Every writable characteristic by type, plumbing included (the UI accepts it)."""
+        return {c["type"]: c for c in self._characteristics() if c.get("canWrite") and c.get("type")}
+
+    def settable(self) -> list[str]:
+        """Writable characteristics worth offering: no plumbing."""
+        return [t for t, c in self.writable().items() if not _internal(t, c.get("format"))]
+
+    # ---------------------------------------------------------------- names
+
+    @property
+    def configured_name(self) -> str:
+        value = self.value("ConfiguredName")
+        return str(value).strip() if value is not None else ""
+
+    def other_names(self) -> list[str]:
+        """Names besides serviceName that the user may know the accessory by."""
+        seen = {self.name.strip().lower()}
+        out = []
+        for name in (self.configured_name, self.ui_name.strip()):
+            if name and name.lower() not in seen:
+                seen.add(name.lower())
+                out.append(name)
+        return out
+
+    def names(self) -> list[str]:
+        return [self.name] + self.other_names()
+
+    def matches(self, query: str) -> bool:
+        """Every word of the query appears in a name, the type, the bridge or the room."""
+        hay = " ".join(
+            str(x or "") for x in (
+                self.name, self.raw.get("humanType"), self.hap_type,
+                (self.raw.get("accessoryInformation") or {}).get("Name"),
+                self.bridge, self.room, *self.other_names(),
+            )
+        ).lower()
+        return all(_word_in(part, hay) for part in query.lower().split())
+
+    # ---------------------------------------------------------------- output
+
+    def row(self) -> dict:
+        """Short form for listings."""
+        row = {"id": self.id, "name": self.name, "type": self.type, "values": self.state()}
+        settable = self.settable()
+        if settable:
+            row["writable"] = settable
+        if self.bridge:
+            row["bridge"] = self.bridge
+        if self.room:
+            row["room"] = self.room
+        aliases = self.other_names()
+        if aliases:
+            row["other_names"] = aliases
+        if self.fault:
+            row["fault"] = True
+        return row
+
+    def detail(self) -> dict:
+        """Long form for one accessory: every characteristic with its limits."""
+        chars = []
+        for c in self._characteristics():
+            if _internal(c.get("type"), c.get("format")):
+                continue
+            entry = {
+                "type": c.get("type"),
+                "value": normalize(c.get("format"), c.get("value")),
+                "format": c.get("format"),
+                "read": bool(c.get("canRead")),
+                "write": bool(c.get("canWrite")),
+            }
+            for src, dst in (
+                ("unit", "unit"), ("minValue", "min"), ("maxValue", "max"),
+                ("minStep", "step"), ("validValues", "valid_values"),
+            ):
+                if c.get(src) is not None:
+                    entry[dst] = c.get(src)
+            chars.append(entry)
+        out = {"id": self.id, "name": self.name, "type": self.type, "bridge": self.bridge,
+               "characteristics": chars}
+        if self.room:
+            out["room"] = self.room
+        aliases = self.other_names()
+        if aliases:
+            out["other_names"] = aliases
+        if self.fault:
+            out["fault"] = True
+            out["fault_note"] = FAULT_NOTE
+        info = self.raw.get("accessoryInformation") or {}
+        meta = {k: info.get(k) for k in ("Manufacturer", "Model") if info.get(k)}
+        if meta:
+            out["device"] = meta
+        return out
+
+    def tv_parts(self, others: list["Accessory"]) -> dict:
+        """The inputs and speaker of a Television: services on the same accessory and bridge.
+
+        Switching input means writing an input's Identifier to the TV's ActiveIdentifier, and
+        the inputs are separate services, so the agent needs them side by side.
+        """
+        if self.hap_type != "Television":
+            return {}
+        inputs = []
+        for s in others:
+            if s.hap_type != "InputSource" or not self.same_device(s):
+                continue
+            entry = {"identifier": _int_or_none(s.value("Identifier")), "name": s.configured_name or s.name}
+            if _int_or_none(s.value("CurrentVisibilityState")) == 1:
+                entry["hidden"] = True
+            inputs.append(entry)
+        inputs.sort(key=lambda e: (e["identifier"] is None, e["identifier"] or 0))
+        out: dict = {}
+        if inputs:
+            out["inputs"] = inputs
+        speaker = next((s for s in others if s.hap_type == "TelevisionSpeaker" and self.same_device(s)), None)
+        if speaker:
+            out["speaker"] = {"id": speaker.id, "name": speaker.name}
+        return out

@@ -28,7 +28,8 @@ def _load_plugin():
 
 
 plugin = _load_plugin()
-tools = sys.modules["hermes_homebridge.tools"]
+Accessory = sys.modules["hermes_homebridge.accessory"].Accessory
+apply_layout = sys.modules["hermes_homebridge.home"].apply_layout
 
 
 class FakeCtx:
@@ -399,20 +400,85 @@ def test_ui_custom_name_without_rooms(hb):
 
 
 def test_other_names_skip_duplicates():
-    service = {"serviceName": "Desk Lamp", "values": {"ConfiguredName": "desk lamp"},
-               tools.CUSTOM_NAME_KEY: "Desk Lamp"}
-    assert tools.other_names(service) == []
-    service = {"serviceName": "TV", "values": {"ConfiguredName": "Den TV"}, tools.CUSTOM_NAME_KEY: "den tv"}
-    assert tools.other_names(service) == ["Den TV"]
+    acc = Accessory({"serviceName": "Desk Lamp", "values": {"ConfiguredName": "desk lamp"}}, ui_name="Desk Lamp")
+    assert acc.other_names() == []
+    acc = Accessory({"serviceName": "TV", "values": {"ConfiguredName": "Den TV"}}, ui_name="den tv")
+    assert acc.other_names() == ["Den TV"]
 
 
 def test_name_based_id_mismatch_does_not_fall_back():
     """Like the UI: when both sides have nameBasedUniqueId, it alone decides."""
-    service = {"uniqueId": "u1", "nameBasedUniqueId": "n1", "serviceName": "Lamp"}
+    acc = Accessory({"uniqueId": "u1", "nameBasedUniqueId": "n1", "serviceName": "Lamp"})
     layout = [{"name": "Lounge", "isDefault": True, "services": []},
               {"name": "Study", "services": [{"name": "Lamp", "uniqueId": "u1", "nameBasedUniqueId": "n2"}]}]
-    assert tools.apply_layout(layout, [service]) == ["Lounge", "Study"]
-    assert service[tools.ROOM_KEY] == "Lounge"
+    assert apply_layout(layout, [acc]) == ["Lounge", "Study"]
+    assert acc.room == "Lounge"
+
+
+def test_accessory_reads_values_the_same_way_everywhere():
+    """The values map first, then the characteristic, with bools as true/false."""
+    fake = FakeHomebridge()
+    raw = next(s for s in fake.services if s["serviceName"] == "Living Room Lamp")
+    raw = {**raw, "values": {}}  # some answers carry only serviceCharacteristics
+    next(c for c in raw["serviceCharacteristics"] if c["type"] == "StatusFault")["value"] = 1
+    acc = Accessory(raw)
+    assert acc.value("On") is False and acc.value("Brightness") == 40
+    assert acc.fault is True and acc.row()["fault"] is True
+    assert acc.state() == {"On": False, "Brightness": 40}
+    assert acc.value("NoSuchThing") is None
+    fake.server.server_close()
+
+
+def test_lowercase_unlock_is_refused(hb):
+    fake, ctx = hb
+    for name, value in (("locktargetstate", 0), ("LOCKTARGETSTATE", "0"), ("LockTargetState", False)):
+        out = call(ctx, "hb_set", accessory="Front Door", characteristic=name, value=value)
+        assert out.get("blocked") is True, (name, value)
+    assert not any(m == "PUT" for m, _ in fake.requests)
+
+
+def test_string_characteristic_keeps_string(hb):
+    """The UI passes string formats through untouched, so "21" must stay a string."""
+    fake, ctx = hb
+    out = call(ctx, "hb_set", accessory="Hallway Thermostat", characteristic="ConfiguredName", value="21")
+    assert out["success"] and out["requested"] == "21"
+    assert _svc(fake, "Hallway Thermostat")["values"]["ConfiguredName"] == "21"
+
+
+def test_failed_write_names_the_accessory(hb):
+    _, ctx = hb
+    out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="brightness", value=150)
+    assert "between 0 and 100" in out["error"]
+    assert out["accessory"] == "Living Room Lamp" and out["characteristic"] == "Brightness"
+
+
+def test_one_list_request_per_call(server):
+    fake, ctx = server(tv=True)
+    lists = lambda: sum(1 for r in fake.requests if r == ("GET", "/api/accessories"))  # noqa: E731
+    call(ctx, "hb_list_accessories")
+    fake.requests.clear()
+    out = call(ctx, "hb_get_accessory", accessory="Den TV")
+    assert out["inputs"] and lists() == 1
+    fake.requests.clear()
+    call(ctx, "hb_set", accessory="Den TV", characteristic="Active", value=0)
+    assert lists() == 1
+
+
+def test_room_errors_reach_the_slash_command_too(hb):
+    fake, ctx = hb
+    set_rooms(fake)
+    out = call(ctx, "hb_list_accessories", room="Garage")
+    assert out["error"] == "No room called 'Garage'."
+    assert ctx.commands["homebridge"]("garage") == "No accessories match 'garage'."
+
+
+def test_unexpected_error_becomes_json(hb, monkeypatch):
+    _, ctx = hb
+    monkeypatch.setattr(Accessory, "row", lambda self: 1 / 0)
+    out = call(ctx, "hb_list_accessories")
+    assert "division by zero" in out["error"]
+    monkeypatch.setattr(Accessory, "state", lambda self: 1 / 0)
+    assert "division by zero" in ctx.commands["homebridge"]("")
 
 
 @pytest.fixture()
