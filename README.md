@@ -86,8 +86,8 @@ self-signed certificate (`ssl.selfSigned`) is not among them, so pick one:
 
 - Trust that certificate. Copy `ssl-certs/certificate.pem` from the Homebridge storage folder
   (`/var/lib/homebridge` for `hb-service` installs) to the Hermes host and point `ca_file` at
-  it. The certificate only names `localhost` and `127.0.0.1` unless you add the Pi's name or
-  IP under the UI's `ssl.selfSignedHostnames`, so do that first.
+  it. The certificate only names `localhost` and `127.0.0.1` unless you add the Homebridge
+  host's name or IP under the UI's `ssl.selfSignedHostnames`, so do that first.
 - Or skip the check with `verify_ssl` set to `false`. Traffic stays encrypted, but nothing
   proves it reaches your Homebridge.
 

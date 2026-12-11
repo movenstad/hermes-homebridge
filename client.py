@@ -155,8 +155,8 @@ class HomebridgeClient:
             reason = str(exc.reason).lower()
             if host.endswith(".local") and ("name resolution" in reason or "not known" in reason):
                 hint = (
-                    " This machine cannot resolve .local (mDNS) names. Use the Pi's IP: hermes config set "
-                    "plugins.entries.hermes-homebridge.settings.url http://<ip>:8581"
+                    " This machine cannot resolve .local (mDNS) names. Use the Homebridge host's IP "
+                    "address: hermes config set plugins.entries.hermes-homebridge.settings.url http://<ip>:8581"
                 )
             raise HomebridgeError(
                 f"Could not reach Homebridge at {self.base_url}: {exc.reason}.{hint}"
