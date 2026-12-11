@@ -28,20 +28,36 @@ jobs:
   plugin:
     name: hermes plugins validate and doctor
     runs-on: ubuntu-latest
+    env:
+      # A hermes-agent commit this plugin was checked against. Bump it on purpose: main is
+      # not always installable, and the PyPI release (0.19.0) has no `plugins validate`.
+      HERMES_AGENT_REF: c86ada7e8f4189acc8d837e69b08d82ad41806f6
     steps:
       - uses: actions/checkout@v7
+        with:
+          path: plugin
+      - uses: actions/checkout@v7
+        with:
+          repository: NousResearch/hermes-agent
+          ref: ${{ env.HERMES_AGENT_REF }}
+          path: hermes-agent
       - uses: actions/setup-python@v7
         with:
           # hermes-agent pins its dependencies for Python 3.14 only
           python-version: "3.14"
-      # The PyPI release (0.19.0) has no `plugins validate` or `doctor` yet, so use main.
-      # A failure here can come from a change in Hermes rather than in this plugin.
-      - run: python -m pip install "hermes-agent @ git+https://github.com/NousResearch/hermes-agent"
+      - run: python -m pip install uv
+      - name: Install hermes-agent from its lock file
+        working-directory: hermes-agent
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/hermes-venv
+        run: uv sync --frozen --python 3.14
       - name: hermes plugins validate
+        working-directory: plugin
         env:
           HERMES_HOME: ${{ runner.temp }}/hermes-home
-        run: hermes plugins validate .
+        run: '"$RUNNER_TEMP/hermes-venv/bin/hermes" plugins validate .'
       - name: hermes plugins doctor
+        working-directory: plugin
         env:
           HERMES_HOME: ${{ runner.temp }}/hermes-home
-        run: hermes plugins doctor . --ci
+        run: '"$RUNNER_TEMP/hermes-venv/bin/hermes" plugins doctor . --ci'
