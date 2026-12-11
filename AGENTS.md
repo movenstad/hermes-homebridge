@@ -11,8 +11,12 @@ A Hermes Agent plugin that reads and controls Homebridge accessories through the
 | File | Role |
 |---|---|
 | `__init__.py` | `register(ctx)`: tools, the `/homebridge` command, the bundled skill |
-| `client.py` | HTTP client: login (password or no-auth), token reuse, TLS, error messages |
-| `tools.py` | Settings, shaping of API data, names and rooms, tool handlers, `/homebridge` |
+| `settings.py` | `Settings`: plugin settings and secrets, read on every call |
+| `client.py` | HTTP client and `connect(settings)`: login (password or no-auth), token reuse, TLS, error messages |
+| `accessory.py` | `Accessory`: one service from the API, its values, names, fault, list and detail forms |
+| `home.py` | `Home`: one call's accessories and rooms; `find` one by name, `select` by room or query |
+| `write.py` | `write()`: the only PUT, with name matching, coercion, the guard and the read-back |
+| `tools.py` | Tool handlers and `/homebridge`, one error path for all of them |
 | `schemas.py` | Tool schemas, the text the model sees |
 | `plugin.yaml` | Manifest: version, tools, env, settings schema |
 | `skills/homebridge/SKILL.md` | How the agent should use the tools, characteristic values |
@@ -20,6 +24,7 @@ A Hermes Agent plugin that reads and controls Homebridge accessories through the
 | `tests/test_plugin.py` | Behaviour tests against the fake |
 | `tests/tls/` | Throwaway self-signed certificate for `localhost`, tests only |
 | `PLAN.md` | Roadmap |
+| `GLOSSARY.md` | The words this project uses (accessory, home, room, write, guard) |
 
 ## Commands
 
@@ -69,10 +74,13 @@ say what kind of setup it was (Homebridge and UI versions, plugin type), not who
   never log or return them.
 - Report Homebridge's view honestly: read-backs can be stale, `fault: true` means values may be
   old, and HomeKit "No Response" is not visible through this API.
-- Keep the unlock/open/disarm guard (`_UNSECURE_WRITES`) on every write path, including any
-  future batch or scene path.
+- Every write goes through `write()` in `write.py`, which holds the unlock/open/disarm guard
+  (`_UNSECURE_WRITES`). A new write path (batch, scene) calls it per accessory. Never send a
+  PUT from anywhere else.
+- Pick accessories through `Home` (`find`, `select`), so a name or a room means the same thing
+  in every tool. Read service data through `Accessory`, not from the raw dict.
 - Output is read by a model: leave out noise (see `_INTERNAL_*`, `_LIST_SKIP`, hidden service
-  types), keep field names stable, report booleans as true/false.
+  types in `accessory.py`), keep field names stable, report booleans as true/false.
 - Optional extras (rooms, UI names) must not break the basics. If the layout request fails,
   listing and switching still work.
 
