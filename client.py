@@ -11,10 +11,14 @@ API used (homebridge-config-ui-x 5.x):
   PUT  /api/accessories/{uniqueId}  {"characteristicType", "value"} -> updated service
 
 Accessory control needs Homebridge running in insecure mode (the default for hb-service).
+
+``connect(settings)`` is the way in: it turns the plugin settings into a ready client (TLS,
+login token reused across calls) and is the only place a client is created.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import ssl
 import threading
@@ -22,7 +26,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Callable, Optional
+from typing import Any, Optional
+
+from .settings import CONFIG_PATH, Settings
 
 try:  # advances through system suspend, unlike time.monotonic on some platforms
     from hermes_time import deadline_clock as _clock
@@ -50,7 +56,6 @@ class HomebridgeClient:
         username: str,
         password: str,
         timeout: float = DEFAULT_TIMEOUT,
-        opener: Optional[Callable[..., Any]] = None,
         ssl_context: Optional[ssl.SSLContext] = None,
     ):
         self.base_url = normalize_url(base_url)
@@ -58,7 +63,6 @@ class HomebridgeClient:
         self.password = password
         self.timeout = timeout
         self.ssl_context = ssl_context
-        self._open = opener or urllib.request.urlopen
         self._token: Optional[str] = None
         self._token_deadline = 0.0
         self._lock = threading.Lock()
@@ -145,7 +149,7 @@ class HomebridgeClient:
         if self.ssl_context is not None:
             kwargs["context"] = self.ssl_context
         try:
-            with self._open(req, **kwargs) as resp:
+            with urllib.request.urlopen(req, **kwargs) as resp:
                 raw = resp.read()
         except urllib.error.HTTPError as exc:
             raise HomebridgeError(_error_message(exc), status=exc.code) from None
@@ -156,7 +160,7 @@ class HomebridgeClient:
             if host.endswith(".local") and ("name resolution" in reason or "not known" in reason):
                 hint = (
                     " This machine cannot resolve .local (mDNS) names. Use the Homebridge host's IP "
-                    "address: hermes config set plugins.entries.hermes-homebridge.settings.url http://<ip>:8581"
+                    f"address: hermes config set {CONFIG_PATH}.url http://<ip>:8581"
                 )
             raise HomebridgeError(
                 f"Could not reach Homebridge at {self.base_url}: {exc.reason}.{hint}"
@@ -217,7 +221,44 @@ def normalize_url(url: str) -> str:
     return url
 
 
-_SETTINGS = "plugins.entries.hermes-homebridge.settings"
+# ------------------------------------------------------------------ connect
+
+_clients: dict[str, HomebridgeClient] = {}
+_clients_lock = threading.Lock()
+
+
+def _ssl_context(verify_ssl: bool, ca_file: str) -> Optional[ssl.SSLContext]:
+    """None means the system defaults (verify against the system CAs)."""
+    if not verify_ssl:  # only when the user turned off verify_ssl, e.g. for the UI's self-signed cert
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+    if ca_file:
+        try:
+            return ssl.create_default_context(cafile=ca_file)
+        except (OSError, ssl.SSLError) as exc:
+            raise HomebridgeError(f"Could not load the certificate in ca_file ({ca_file}): {exc}") from None
+    return None
+
+
+def connect(settings: Settings) -> HomebridgeClient:
+    """A client for the current settings. Calls with the same settings share one client, so
+    the login token is reused. Changed settings get a fresh client on the next call."""
+    url, user, password = settings.url, settings.username, settings.password
+    verify, ca_file, timeout = settings.verify_ssl, settings.ca_file, settings.timeout
+    key = hashlib.sha256(
+        "\0".join((url, user, password, str(verify), ca_file, str(timeout))).encode()
+    ).hexdigest()
+    with _clients_lock:
+        client = _clients.get(key)
+        if client is None:
+            client = HomebridgeClient(
+                url, user, password, timeout=timeout, ssl_context=_ssl_context(verify, ca_file)
+            )
+            _clients[key] = client
+        return client
+
 
 
 def _tls_hint(reason: Any) -> str:
@@ -228,13 +269,13 @@ def _tls_hint(reason: Any) -> str:
                 " The certificate does not name this host. The UI's self-signed certificate only "
                 "covers the names under ssl.selfSignedHostnames (localhost and 127.0.0.1 by "
                 f"default). Add the host there, or skip the check: hermes config set "
-                f"{_SETTINGS}.verify_ssl false"
+                f"{CONFIG_PATH}.verify_ssl false"
             )
         return (
             " The certificate is not trusted. For the UI's self-signed certificate, copy "
             "ssl-certs/certificate.pem from the Homebridge storage folder to this machine and run: "
-            f"hermes config set {_SETTINGS}.ca_file /path/to/certificate.pem "
-            f"(or skip the check with {_SETTINGS}.verify_ssl false)"
+            f"hermes config set {CONFIG_PATH}.ca_file /path/to/certificate.pem "
+            f"(or skip the check with {CONFIG_PATH}.verify_ssl false)"
         )
     if isinstance(reason, ssl.SSLError) and "wrong version number" in str(reason).lower():
         return " The server answered in plain HTTP. Use an http:// URL."

@@ -11,7 +11,8 @@ import logging
 from pathlib import Path
 
 from . import schemas
-from .tools import Settings, is_configured, make_handlers, slash_command
+from .settings import Settings, is_configured
+from .tools import make_handlers, slash_command
 
 logger = logging.getLogger(__name__)
 

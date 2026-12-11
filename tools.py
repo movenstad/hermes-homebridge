@@ -5,23 +5,15 @@ Every handler takes ``(args, **kwargs)`` and returns a JSON string, errors inclu
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
-import os
 import re
-import ssl
-import threading
 from typing import Any, Callable, Optional
 
-from .client import HomebridgeClient, HomebridgeError
+from .client import HomebridgeClient, HomebridgeError, connect
+from .settings import CONFIG_PATH, Settings, is_configured
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_URL = "http://homebridge.local:8581"
-URL_ENV = "HOMEBRIDGE_URL"
-USER_ENV = "HOMEBRIDGE_USERNAME"
-PASSWORD_ENV = "HOMEBRIDGE_PASSWORD"
 
 _UNIQUE_ID = re.compile(r"^[0-9a-f]{64}$")
 
@@ -81,120 +73,6 @@ def has_fault(service: dict) -> bool:
     try:
         return int(value) == 1
     except (TypeError, ValueError):
-        return False
-
-
-# ------------------------------------------------------------------ settings
-
-
-def _get_secret(name: str) -> Optional[str]:
-    try:
-        from agent.secret_scope import get_secret
-    except Exception:  # outside Hermes (tests)
-        return os.environ.get(name)
-    return get_secret(name)
-
-
-class Settings:
-    """Reads the plugin's settings and secrets at call time, so edits apply without a restart."""
-
-    def __init__(self, ctx: Any = None):
-        self._ctx = ctx
-
-    def _config(self, key: str, default: Any) -> Any:
-        if self._ctx is None:
-            return default
-        try:
-            value = self._ctx.get_config(key, default=default)
-        except Exception:
-            return default
-        return default if value is None else value
-
-    @property
-    def configured_url(self) -> str:
-        """The URL the user set, or empty when falling back to the default."""
-        return str(self._config("url", "") or "").strip() or (_get_secret(URL_ENV) or "").strip()
-
-    @property
-    def url(self) -> str:
-        return self.configured_url or DEFAULT_URL
-
-    @property
-    def username(self) -> str:
-        return (_get_secret(USER_ENV) or "").strip()
-
-    @property
-    def password(self) -> str:
-        return _get_secret(PASSWORD_ENV) or ""
-
-    @property
-    def allow_unsecure(self) -> bool:
-        value = self._config("allow_unsecure_actions", False)
-        if isinstance(value, str):
-            return value.strip().lower() in {"1", "true", "yes", "on"}
-        return bool(value)
-
-    @property
-    def verify_ssl(self) -> bool:
-        value = self._config("verify_ssl", True)
-        if isinstance(value, str):
-            return value.strip().lower() not in {"0", "false", "no", "off"}
-        return bool(value)
-
-    @property
-    def ca_file(self) -> str:
-        value = str(self._config("ca_file", "") or "").strip()
-        return os.path.expanduser(value) if value else ""
-
-    @property
-    def timeout(self) -> float:
-        try:
-            return max(3.0, float(self._config("timeout_seconds", 25)))
-        except (TypeError, ValueError):
-            return 25.0
-
-
-_clients: dict[str, HomebridgeClient] = {}
-_clients_lock = threading.Lock()
-
-
-def ssl_context(settings: Settings) -> Optional[ssl.SSLContext]:
-    """None means the system defaults (verify against the system CAs)."""
-    if not settings.verify_ssl:
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        return ctx
-    if settings.ca_file:
-        try:
-            return ssl.create_default_context(cafile=settings.ca_file)
-        except (OSError, ssl.SSLError) as exc:
-            raise HomebridgeError(
-                f"Could not load the certificate in ca_file ({settings.ca_file}): {exc}"
-            ) from None
-    return None
-
-
-def get_client(settings: Settings) -> HomebridgeClient:
-    """One client per connection setup, so the login token is reused across calls."""
-    url, user, password = settings.url, settings.username, settings.password
-    tls = f"{settings.verify_ssl}|{settings.ca_file}"
-    key = hashlib.sha256("\0".join((url, user, password, tls)).encode()).hexdigest()
-    with _clients_lock:
-        client = _clients.get(key)
-        if client is None:
-            client = HomebridgeClient(url, user, password, ssl_context=ssl_context(settings))
-            _clients[key] = client
-        client.timeout = settings.timeout
-        return client
-
-
-def is_configured(settings: Optional[Settings] = None) -> bool:
-    """Credentials, or at least a URL: a UI without authentication needs no credentials."""
-    settings = settings or Settings()
-    try:
-        return bool(settings.username and settings.password) or bool(settings.configured_url)
-    except Exception:
         return False
 
 
@@ -579,7 +457,7 @@ def _err(exc: Exception) -> str:
 def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
     def list_accessories(args: dict, **kwargs) -> str:
         try:
-            client = get_client(settings)
+            client = connect(settings)
             services = _visible(client.list_services())
             rooms = _load_layout(client, services)
             query = str((args or {}).get("query") or "").strip()
@@ -614,7 +492,7 @@ def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
 
     def get_accessory(args: dict, **kwargs) -> str:
         try:
-            client = get_client(settings)
+            client = connect(settings)
             service, error = resolve(client, str((args or {}).get("accessory") or ""))
             if error:
                 return _ok(error)
@@ -644,7 +522,7 @@ def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
             if "value" not in args:
                 return _ok({"error": "No value given."})
             value = _coerce(args.get("value"))
-            client = get_client(settings)
+            client = connect(settings)
             service, error = resolve(client, str(args.get("accessory") or ""))
             if error:
                 return _ok(error)
@@ -666,8 +544,7 @@ def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
                 return _ok({
                     "error": f"Refused: setting {characteristic} to {value!r} would unlock, open or disarm "
                              f"'{service.get('serviceName')}'. This plugin blocks that by default. The user "
-                             "can allow it with: hermes config set "
-                             "plugins.entries.hermes-homebridge.settings.allow_unsecure_actions true",
+                             f"can allow it with: hermes config set {CONFIG_PATH}.allow_unsecure_actions true",
                     "blocked": True,
                 })
             fmt = writable[characteristic].get("format")
@@ -727,11 +604,11 @@ def slash_command(settings: Settings, raw_args: str) -> str:
         return (
             "Homebridge is not configured. Add HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD "
             "to ~/.hermes/.env (or, for a UI without authentication, only set "
-            "plugins.entries.hermes-homebridge.settings.url), then try again."
+            f"{CONFIG_PATH}.url), then try again."
         )
     query = (raw_args or "").strip()
     try:
-        client = get_client(settings)
+        client = connect(settings)
         services = _visible(client.list_services())
     except HomebridgeError as exc:
         return f"Homebridge: {exc}"

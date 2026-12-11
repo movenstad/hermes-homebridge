@@ -59,7 +59,6 @@ def hb(monkeypatch):
     monkeypatch.setenv("HOMEBRIDGE_USERNAME", USERNAME)
     monkeypatch.setenv("HOMEBRIDGE_PASSWORD", PASSWORD)
     monkeypatch.delenv("HOMEBRIDGE_URL", raising=False)
-    tools._clients.clear()
     ctx = FakeCtx({"url": fake.url})
     plugin.register(ctx)
     yield fake, ctx
@@ -424,7 +423,6 @@ def server(monkeypatch):
     def start(config=None, **fake_opts):
         fake = FakeHomebridge(**fake_opts).start()
         started.append(fake)
-        tools._clients.clear()
         ctx = FakeCtx({"url": fake.url, "timeout_seconds": 5, **(config or {})})
         plugin.register(ctx)
         return fake, ctx
@@ -447,7 +445,6 @@ def test_https_without_verification(server):
     _, ctx = server(tls=True, config={"verify_ssl": False})
     assert call(ctx, "hb_list_accessories")["count"] == 5
     ctx.config["verify_ssl"] = "false"  # string from hermes config set works too
-    tools._clients.clear()
     assert call(ctx, "hb_list_accessories")["count"] == 5
 
 
@@ -504,6 +501,19 @@ def test_user_with_2fa(server, monkeypatch):
     _, ctx = server()
     out = call(ctx, "hb_list_accessories")
     assert "two-factor" in out["error"] and "without 2FA" in out["error"]
+
+
+def test_connect_reuses_client_until_settings_change(server):
+    from hermes_homebridge.client import connect
+    from hermes_homebridge.settings import Settings
+    fake, ctx = server(tls=True, config={"verify_ssl": False})
+    settings = Settings(ctx)
+    assert connect(settings) is connect(settings)
+    first = connect(settings)
+    ctx.config["timeout_seconds"] = 7
+    assert connect(settings) is not first and connect(settings).timeout == 7.0
+    ctx.config["verify_ssl"] = True  # now the self-signed certificate is checked again
+    assert "not trusted" in call(ctx, "hb_list_accessories")["error"]
 
 
 def test_url_normalisation():
