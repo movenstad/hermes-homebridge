@@ -1,5 +1,5 @@
 name: hermes-homebridge
-version: 0.6.2
+version: 0.7.0
 manifest_version: 2
 api_version: 1
 description: "Control Homebridge (HomeKit) accessories from Hermes: list, read and set lights, switches, sensors, thermostats and more through the Homebridge UI API."
@@ -10,6 +10,7 @@ provides_tools:
   - hb_list_accessories
   - hb_get_accessory
   - hb_set
+  - hb_set_many
 requires_env:
   - name: HOMEBRIDGE_USERNAME
     description: "Homebridge UI user for Hermes (a non-admin user without 2FA is enough). Leave empty if the UI runs without authentication."

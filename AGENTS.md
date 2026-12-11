@@ -16,6 +16,7 @@ A Hermes Agent plugin that reads and controls Homebridge accessories through the
 | `accessory.py` | `Accessory`: one service from the API, its values, names, fault, list and detail forms |
 | `home.py` | `Home`: one call's accessories and rooms; `find` one by name, `select` by room or query |
 | `write.py` | `write()`: the only PUT, with name matching, coercion, the guard and the read-back |
+| `batch.py` | `write_batch()`: several changes in one call, names resolved first, one `write()` each |
 | `tools.py` | Tool handlers and `/homebridge`, one error path for all of them |
 | `schemas.py` | Tool schemas, the text the model sees |
 | `plugin.yaml` | Manifest: version, tools, env, settings schema |
@@ -74,9 +75,10 @@ say what kind of setup it was (Homebridge and UI versions, plugin type), not who
   never log or return them.
 - Report Homebridge's view honestly: read-backs can be stale, `fault: true` means values may be
   old, and HomeKit "No Response" is not visible through this API.
-- Every write goes through `write()` in `write.py`, which holds the unlock/open/disarm guard
-  (`_UNSECURE_WRITES`). A new write path (batch, scene) calls it per accessory. Never send a
-  PUT from anywhere else.
+- Every write goes through `write()` in `write.py` (`write_and_read_back()` is the same write,
+  returning the updated accessory too), which holds the unlock/open/disarm guard
+  (`_UNSECURE_WRITES`). A new write path (a scene) goes through `write_batch()` or calls
+  `write()` per accessory. Never send a PUT from anywhere else.
 - Pick accessories through `Home` (`find`, `select`), so a name or a room means the same thing
   in every tool. Read service data through `Accessory`, not from the raw dict.
 - Output is read by a model: leave out noise (see `_INTERNAL_*`, `_LIST_SKIP`, hidden service

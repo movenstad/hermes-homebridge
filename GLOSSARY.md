@@ -31,6 +31,14 @@ Each one finds the accessory.
 **Write**: setting one characteristic on one accessory and reading it back, through `write()` in
 `write.py`. Every write goes through it.
 
+**Change**: one characteristic and the value to set it to, on one named accessory. A write
+carries out one change.
+
+**Batch**: an ordered list of changes made in one tool call. The accessories are named one by
+one; a batch never picks them by room or query. Every name is resolved before anything is
+written, and each change gets its own outcome.
+_Avoid_: bulk, group, scene (a scene is a saved, named batch).
+
 **Guard**: the refusal to unlock, open or disarm unless the user turned on
 `allow_unsecure_actions`. Part of every write.
 

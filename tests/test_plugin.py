@@ -75,7 +75,7 @@ def call(ctx, name, **args):
 
 def test_register_exposes_tools_command_skill(hb):
     _, ctx = hb
-    assert set(ctx.tools) == {"hb_list_accessories", "hb_get_accessory", "hb_set"}
+    assert set(ctx.tools) == {"hb_list_accessories", "hb_get_accessory", "hb_set", "hb_set_many"}
     assert "homebridge" in ctx.commands and "homebridge" in ctx.skills
     # manifest declares exactly what register() registers
     manifest = (ROOT / "plugin.yaml").read_text()
@@ -479,6 +479,178 @@ def test_unexpected_error_becomes_json(hb, monkeypatch):
     assert "division by zero" in out["error"]
     monkeypatch.setattr(Accessory, "state", lambda self: 1 / 0)
     assert "division by zero" in ctx.commands["homebridge"]("")
+
+
+# ------------------------------------------------------------------ hb_set_many
+
+
+def change(accessory, characteristic, value):
+    return {"accessory": accessory, "characteristic": characteristic, "value": value}
+
+
+def puts(fake):
+    return [p for m, p in fake.requests if m == "PUT"]
+
+
+def test_set_many_runs_in_order_with_guard_per_change(hb):
+    fake, ctx = hb
+    out = call(ctx, "hb_set_many", changes=[
+        change("Living Room Lamp", "Brightness", 30),
+        change("living room lamp", "on", "true"),
+        change("Front Door", "LockTargetState", 0),  # unlock: blocked, the rest go ahead
+        change("Kitchen Lamp", "On", False),
+        change("Kitchen Lamp", "On", False),  # an exact duplicate runs again
+        change("Upstairs Heat", "TargetTemperature", 21),
+    ])
+    assert out["summary"] == {"done": 5, "blocked": 1}
+    assert "not_started_reason" not in out and "Homebridge's view" in out["note"]
+    results = out["results"]
+    assert [r["status"] for r in results] == ["done", "done", "blocked", "done", "done", "done"]
+    assert results[0] == {
+        "accessory": "Living Room Lamp", "id": results[0]["id"], "characteristic": "Brightness",
+        "requested": 30, "status": "done", "before": 40, "now": 30,
+    }
+    assert results[1]["characteristic"] == "On" and results[1]["requested"] is True
+    assert results[1]["before"] is False and results[1]["now"] is True
+    assert "allow_unsecure_actions" in results[2]["error"] and results[2]["blocked"] is True
+    # the second change to the same accessory starts from the first one's read-back
+    assert results[3]["before"] is True and results[4]["before"] is False
+    assert results[5]["accessory"] == "Hallway Thermostat"
+    assert all("values" not in r and "note" not in r for r in results)
+    lamp, kitchen = _svc(fake, "Living Room Lamp"), _svc(fake, "Kitchen Lamp")
+    assert len(puts(fake)) == 5 and puts(fake)[:2] == [f"/api/accessories/{lamp['uniqueId']}"] * 2
+    assert lamp["values"] == {**lamp["values"], "On": 1, "Brightness": 30}
+    assert kitchen["values"]["On"] == 0
+
+
+def test_set_many_failures_do_not_stop_the_rest(hb):
+    fake, ctx = hb
+    out = call(ctx, "hb_set_many", changes=[
+        change("Living Room Lamp", "Brightness", 150),  # refused by Homebridge
+        change("Kitchen Lamp", "Brightness", 10),  # not writable on this accessory
+        change("Kitchen Lamp", "On", False),
+    ])
+    assert out["summary"] == {"done": 1, "failed": 2}
+    failed, missing, done = out["results"]
+    assert failed["status"] == "failed" and "between 0 and 100" in failed["error"]
+    assert failed["before"] == 40 and failed["now"] is None
+    assert missing["status"] == "failed" and missing["writable"] == ["On"]
+    assert done["status"] == "done" and done["now"] is False
+
+
+def test_set_many_writes_nothing_when_a_name_does_not_resolve(hb):
+    fake, ctx = hb
+    out = call(ctx, "hb_set_many", changes=[
+        change("Kitchen Lamp", "On", False),
+        change("lamp", "On", False),
+        change("Garage Light", "On", False),
+    ])
+    assert "Nothing was written" in out["error"] and "results" not in out
+    ambiguous, unknown = out["problems"]
+    assert ambiguous["index"] == 1 and ambiguous["accessory"] == "lamp"
+    assert len(ambiguous["candidates"]) == 2
+    assert unknown["index"] == 2 and "No accessory matches 'Garage Light'" in unknown["error"]
+    assert puts(fake) == []
+
+
+def test_set_many_checks_every_entry_first(hb):
+    fake, ctx = hb
+    out = call(ctx, "hb_set_many", changes=[
+        change("Kitchen Lamp", "On", False),
+        {"accessory": "Living Room Lamp", "characteristic": "On"},
+        {"accessory": "", "characteristic": "On", "value": True},
+        "Kitchen Lamp",
+    ])
+    assert "Nothing was written" in out["error"]
+    assert [p["index"] for p in out["problems"]] == [1, 2, 3]
+    assert "No value" in out["problems"][0]["error"]
+    assert puts(fake) == []
+    assert "No changes" in call(ctx, "hb_set_many", changes=[])["error"]
+    assert "No changes" in call(ctx, "hb_set_many")["error"]
+    out = call(ctx, "hb_set_many", changes=[change("Kitchen Lamp", "On", False)] * 21)
+    assert "at most 20" in out["error"]
+    assert puts(fake) == []
+    # some models send the list as a JSON string
+    out = call(ctx, "hb_set_many", changes=json.dumps([change("Kitchen Lamp", "On", False)]))
+    assert out["summary"] == {"done": 1}
+
+
+def test_set_many_skips_faulted_accessories(hb):
+    fake, ctx = hb
+    fake.set_value("Living Room Lamp", "StatusFault", 1)
+    out = call(ctx, "hb_set_many", changes=[
+        change("Living Room Lamp", "On", True),
+        change("Kitchen Lamp", "On", False),
+    ])
+    assert out["summary"] == {"done": 1, "skipped_fault": 1}
+    skipped = out["results"][0]
+    assert skipped["status"] == "skipped_fault" and skipped["requested"] is True
+    assert skipped["before"] is False and skipped["now"] is None
+    assert "unreachable" in out["fault_note"]
+    assert puts(fake) == [f"/api/accessories/{_svc(fake, 'Kitchen Lamp')['uniqueId']}"]
+
+
+def test_set_many_fault_in_read_back_is_not_done(hb):
+    fake, ctx = hb
+
+    def unreachable(service):  # the device plugin loses the bulb right after the write
+        if service["serviceName"] == "Kitchen Lamp":
+            fake.set_value("Kitchen Lamp", "StatusFault", 1)
+
+    _svc(fake, "Kitchen Lamp")["serviceCharacteristics"].append(
+        {"type": "StatusFault", "value": 0, "format": "uint8", "canRead": True, "canWrite": False})
+    fake.after_put = unreachable
+    out = call(ctx, "hb_set_many", changes=[
+        change("Kitchen Lamp", "On", False),
+        change("Kitchen Lamp", "On", True),
+    ])
+    assert out["summary"] == {"failed": 1, "skipped_fault": 1}
+    failed = out["results"][0]
+    assert failed["status"] == "failed" and failed["fault"] is True and failed["now"] is False
+    assert len(puts(fake)) == 1
+
+
+def test_set_many_flags_a_read_back_that_differs(server):
+    fake, ctx = server(tv=True)
+
+    def slow_plugin(service):  # a polling plugin still reports the old value
+        if service["serviceName"] == "Kitchen Lamp":
+            fake.set_value("Kitchen Lamp", "On", 1)
+
+    fake.after_put = slow_plugin
+    out = call(ctx, "hb_set_many", changes=[
+        change("Kitchen Lamp", "On", False),
+        change("Den TV", "RemoteKey", 11),  # write-only: now is at most the last key sent
+    ])
+    assert out["summary"] == {"done": 2}
+    differs, remote = out["results"]
+    assert differs["now"] is True and differs["differs"] is True
+    assert "differs" not in remote
+
+
+def test_set_many_stops_starting_writes_near_the_time_limit(hb, monkeypatch):
+    fake, ctx = hb
+    batch = sys.modules["hermes_homebridge.batch"]
+    ticks = iter([0, 0, batch.TIME_BUDGET_SECONDS + 1, batch.TIME_BUDGET_SECONDS + 2])
+    monkeypatch.setattr(batch, "_now", lambda: next(ticks))
+    out = call(ctx, "hb_set_many", changes=[
+        change("Kitchen Lamp", "On", False),
+        change("Living Room Lamp", "On", True),
+        change("Living Room Lamp", "Brightness", 80),
+    ])
+    assert out["summary"] == {"done": 1, "not_started": 2}
+    assert "again" in out["not_started_reason"]
+    assert [r["status"] for r in out["results"]] == ["done", "not_started", "not_started"]
+    assert out["results"][2]["requested"] == 80 and out["results"][2]["before"] == 40
+    assert len(puts(fake)) == 1
+
+
+def test_set_many_reads_the_list_once(hb):
+    fake, ctx = hb
+    call(ctx, "hb_list_accessories")
+    fake.requests.clear()
+    call(ctx, "hb_set_many", changes=[change("Kitchen Lamp", "On", False), change("Front Door", "LockTargetState", 1)])
+    assert sum(1 for r in fake.requests if r == ("GET", "/api/accessories")) == 1
 
 
 @pytest.fixture()

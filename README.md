@@ -13,6 +13,7 @@ Standard library only. No extra Python packages.
 | Tool | `hb_list_accessories` | Lists accessories with room, current values and what can be set. Optional name or room filter. |
 | Tool | `hb_get_accessory` | Reads one accessory live, with min, max, step and valid values. For a TV, also its inputs and speaker. |
 | Tool | `hb_set` | Sets one characteristic (`On`, `Brightness`, `TargetTemperature`, ...). Takes a name or an id. |
+| Tool | `hb_set_many` | Makes up to 20 changes in one call, such as every light in a room, with one result per change. |
 | Command | `/homebridge [filter]` | Quick status list in chat, grouped by room, without a model call. |
 | Skill | `hermes-homebridge:homebridge` | Characteristic names and values for lights, climate, blinds, locks, valves and TVs, checked against HAP-NodeJS, so the agent does not guess. |
 
@@ -43,10 +44,28 @@ and the tools show them under `other_names` and accept them anywhere a name goes
 To make an accessory answer to the name you use, rename it in the Homebridge UI while logged
 in as that user, or in the device plugin's settings.
 
+## Several changes at once
+
+`hb_set_many` takes a list of changes, each an accessory, a characteristic and a value. For
+"turn off the office lights" the agent lists the room, picks the lights and sends them in
+one call. The tool never picks accessories by room on its own, so an outlet or a fan in the
+same room is only switched when it is on the list.
+
+- Every name is checked first. If one matches nothing or several accessories, nothing is
+  written.
+- Then the changes run one after another, in the order given. Each one gets its own result
+  (`done`, `failed`, `blocked`, `skipped_fault` or `not_started`), and one failure does not
+  stop the rest.
+- An accessory that reports a fault is skipped, since the write would not reach it.
+- At most 20 changes per call. Each write makes the Homebridge UI reload every accessory, so
+  the tool starts no new write after 300 seconds and reports the rest as `not_started`. That
+  keeps the call inside Hermes' default 420 second limit for a tool call.
+
 ## Safety
 
 Unlocking a lock, opening a garage door and disarming a security system are refused by
-default. Locking, closing and arming always work. To allow the rest:
+default, in `hb_set_many` as well as `hb_set`. Locking, closing and arming always work. To
+allow the rest:
 
 ```bash
 hermes config set plugins.entries.hermes-homebridge.settings.allow_unsecure_actions true
