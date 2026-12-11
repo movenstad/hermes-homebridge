@@ -35,7 +35,12 @@ The `homebridge` toolset talks to the user's Homebridge UI API.
 them in order. It does not pick accessories by room. List the room first, choose the
 accessories that fit the request, and name each one by id. "The office lights" means the
 lights: leave out an outlet, a fan or a TV in the same room unless the user asked for them.
-A lamp on a smart plug shows up as an Outlet or Switch, so judge by name too.
+
+The type alone does not tell you what is a light. Some plugins expose a smart plug as a
+Lightbulb (homebridge-hue does this for Hue smart plugs), and a lamp on a plug or relay can be
+an Outlet or Switch. Leave out anything whose name says plug, outlet or socket unless the user
+asked for it. Never guess what a plug powers: a plug named after a lamp or a room may power
+something else entirely. When you cannot tell whether an accessory is a light, ask.
 
 - If any name matches nothing or several accessories, nothing is written. Fix the names
   (pick candidates by id) and send the whole list again.
