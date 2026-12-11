@@ -19,12 +19,8 @@ guessed.
 | 0.3.0 | HTTPS with `verify_ssl` / `ca_file` (the UI's self-signed certificate), UIs without authentication (`/api/auth/noauth`), clear 2FA and login errors |
 | 0.4.0 | `other_names`: `ConfiguredName` written back by Apple Home and `customName` from the UI layout, usable as names |
 | 0.5.0 | `fault: true` from `StatusFault 1`, with a note that values may be stale |
-
-## Open
-
-- **PR #7, 0.6.0, skill coverage.** Climate, blinds, locks, security, water and TV values checked
-  against HAP-NodeJS; Celsius rule; `hb_get_accessory` on a Television lists `inputs` and
-  `speaker`. Only covered by the fake server so far.
+| 0.6.0 | Skill covers climate, blinds, locks, security, water and TV values (checked against HAP-NodeJS); `hb_get_accessory` on a Television lists `inputs` and `speaker`. Only covered by the fake server so far |
+| 0.6.1 | Hints and docs name the Homebridge host instead of assuming a Raspberry Pi |
 
 ## Next
 
@@ -41,7 +37,7 @@ left alone).
 - Run the unlock/open/disarm guard per accessory. A blocked one is reported, the rest go ahead.
 - Skip accessories with `fault: true` and say so, rather than reporting them as switched.
 - Keep the skill rule: list first and confirm before switching more than a handful.
-- Writes go one after another, not in parallel, to stay gentle on a Pi. Watch the total time
+- Writes go one after another, not in parallel, to stay gentle on small hosts. Watch the total time
   against `timeout_seconds`.
 - Tests: mixed room (lights and a lock), one PUT failing, a faulted accessory, the `type` filter.
 

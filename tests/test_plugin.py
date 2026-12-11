@@ -269,7 +269,7 @@ def test_unresolvable_local_name_suggests_ip(hb):
     ctx.config["timeout_seconds"] = 3
     out = call(ctx, "hb_list_accessories")
     assert "Could not reach Homebridge" in out["error"]
-    assert "Use the Pi's IP" in out["error"]
+    assert "Use the Homebridge host's IP address" in out["error"]
 
 
 def test_slash_command(hb):

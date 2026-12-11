@@ -1,5 +1,5 @@
 name: hermes-homebridge
-version: 0.6.0
+version: 0.6.1
 manifest_version: 2
 api_version: 1
 description: "Control Homebridge (HomeKit) accessories from Hermes: list, read and set lights, switches, sensors, thermostats and more through the Homebridge UI API."
@@ -41,4 +41,4 @@ config_schema:
     type: int
     default: 25
     label: "Request timeout (seconds)"
-    description: "Listing accessories can take a while on a Pi with many bridges."
+    description: "Listing accessories can take a while on slow hardware or with many child bridges."
