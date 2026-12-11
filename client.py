@@ -277,9 +277,19 @@ def _tls_hint(reason: Any) -> str:
             f"hermes config set {CONFIG_PATH}.ca_file /path/to/certificate.pem "
             f"(or skip the check with {CONFIG_PATH}.verify_ssl false)"
         )
-    if isinstance(reason, ssl.SSLError) and "wrong version number" in str(reason).lower():
-        return " The server answered in plain HTTP. Use an http:// URL."
+    text = str(reason).lower()
+    if isinstance(reason, ssl.SSLError) and any(m in text for m in _PLAIN_HTTP_ERRORS):
+        return (
+            " The server does not seem to speak HTTPS; it probably answers in plain HTTP. "
+            "Use an http:// URL."
+        )
     return ""
+
+
+# What OpenSSL says when the answer to a TLS hello is plain HTTP. Older OpenSSL reports
+# "wrong version number"; newer builds, such as the one on GitHub's Ubuntu runners, report
+# "record layer failure" instead.
+_PLAIN_HTTP_ERRORS = ("wrong version number", "record layer failure")
 
 
 def _error_message(exc: urllib.error.HTTPError) -> str:

@@ -23,6 +23,7 @@ guessed.
 | 0.6.1 | Hints and docs name the Homebridge host instead of assuming a Raspberry Pi |
 | 0.6.2 | Code split into `Accessory`, `Home`, `write()` and `connect()` (see AGENTS.md). Values for string characteristics stay strings; one accessory list request per call; `/homebridge` never raises |
 | 0.7.0 | `hb_set_many`: up to 20 named changes in one call, in order. All names resolved before any write; one result per change (`done`, `failed`, `blocked`, `skipped_fault`, `not_started`); faulted accessories skipped; no new write after 300 s. Accessories are named one by one, never picked by room. Only covered by the fake server so far |
+| 0.7.1 | The "use an http:// URL" hint also shows with newer OpenSSL (`record layer failure`). CI runs pytest on Python 3.11 to 3.14 and the plugin checks |
 
 ## Next
 
@@ -59,8 +60,6 @@ Let a state change (motion, door opened, leak) wake the agent instead of polling
 - The UI layout has a per-user `hidden` flag. Decide whether hidden accessories should be left
   out of listings (they still need to be reachable by id).
 - `StatusActive: false` means a sensor is not working. Consider folding it into `fault`.
-- A CI workflow that runs pytest on pull requests. Needs a maintainer to add it under
-  `.github/workflows/`.
 - Before the repository goes public: the early history contains values from a real install, so
   publish from a fresh history.
 
