@@ -70,10 +70,13 @@ class Accessory:
     Homebridge UI's Accessories page (``ui_name``). Apple Home rooms never reach Homebridge.
     """
 
-    def __init__(self, raw: dict, room: str = "", ui_name: str = ""):
+    def __init__(self, raw: dict, room: str = "", ui_name: str = "", read_only: Optional[str] = None):
         self.raw = raw
         self.room = room
         self.ui_name = ui_name
+        # The read_only_accessories pattern that matched, set by Home from the accessory
+        # filter. write() refuses every write while it is set.
+        self.read_only = read_only
 
     @staticmethod
     def visible(services: Any) -> list["Accessory"]:
@@ -85,8 +88,9 @@ class Accessory:
         ]
 
     def refreshed(self, raw: Any) -> "Accessory":
-        """The same accessory with newer data from the API, keeping room and UI name."""
-        return Accessory(raw, self.room, self.ui_name) if isinstance(raw, dict) else self
+        """The same accessory with newer data from the API, keeping room, UI name and the
+        read-only verdict."""
+        return Accessory(raw, self.room, self.ui_name, self.read_only) if isinstance(raw, dict) else self
 
     # ---------------------------------------------------------------- identity
 
@@ -224,7 +228,10 @@ class Accessory:
         """Short form for listings."""
         row = {"id": self.id, "name": self.name, "type": self.type, "values": self.state()}
         settable = self.settable()
-        if settable:
+        if self.read_only is not None:
+            row["read_only"] = True
+            row["writable"] = []
+        elif settable:
             row["writable"] = settable
         if self.bridge:
             row["bridge"] = self.bridge
@@ -264,6 +271,8 @@ class Accessory:
         aliases = self.other_names()
         if aliases:
             out["other_names"] = aliases
+        if self.read_only is not None:
+            out["read_only"] = True
         if self.fault:
             out["fault"] = True
             out["fault_note"] = FAULT_NOTE

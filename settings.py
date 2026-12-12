@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from typing import Any, Optional
 
@@ -72,6 +73,37 @@ class Settings:
     def ca_file(self) -> str:
         value = str(self._config("ca_file", "") or "").strip()
         return os.path.expanduser(value) if value else ""
+
+    def _list(self, key: str) -> list[str]:
+        """A list setting. ``hermes config set`` stores a string, so a string is split on
+        commas; a YAML list stays as it is. Entries are trimmed, empty ones dropped."""
+        value = self._config(key, [])
+        if isinstance(value, str):
+            text = value.strip()
+            if text.startswith("["):  # a JSON list typed as a string
+                try:
+                    parsed = json.loads(text)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, list):
+                    value = parsed
+            if isinstance(value, str):
+                value = text.split(",")
+        if not isinstance(value, (list, tuple)):
+            return []
+        return [str(v).strip() for v in value if v is not None and str(v).strip()]
+
+    @property
+    def accessory_denylist(self) -> list[str]:
+        return self._list("accessory_denylist")
+
+    @property
+    def accessory_allowlist(self) -> list[str]:
+        return self._list("accessory_allowlist")
+
+    @property
+    def read_only_accessories(self) -> list[str]:
+        return self._list("read_only_accessories")
 
     @property
     def timeout(self) -> float:

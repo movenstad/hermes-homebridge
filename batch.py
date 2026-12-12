@@ -56,6 +56,7 @@ def _parse(changes: Any) -> list:
 def _resolve(home: Home, changes: list) -> list[tuple[Accessory, str, Any]]:
     """Every change with its accessory. Raises ToolError listing each change that has a problem,
     so nothing is written when any name does not resolve."""
+    home.accessories  # a problem with the whole home (the filter's layout) is not per change
     resolved, problems = [], []
     for i, entry in enumerate(changes):
         if not isinstance(entry, dict):
@@ -121,6 +122,8 @@ def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
         if out.get("blocked"):
             result = _result(acc, characteristic, value, "blocked")
             result.update(error=out["error"], blocked=True)
+            if out.get("read_only"):
+                result["read_only"] = True
         elif "error" in out:
             result = _result(acc, characteristic, value, "failed")
             result["error"] = out["error"]

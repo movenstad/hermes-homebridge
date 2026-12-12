@@ -82,6 +82,9 @@ def test_register_exposes_tools_command_skill(hb):
     manifest = (ROOT / "plugin.yaml").read_text()
     for name in ctx.tools:
         assert f"- {name}" in manifest
+    # the filter settings are declared, so Hermes Desktop shows them in the settings form
+    for key in ("accessory_denylist", "accessory_allowlist", "read_only_accessories"):
+        assert f"  {key}:\n    type: list\n    default: []\n" in manifest
 
 
 def test_check_fn_needs_credentials_or_url(hb, monkeypatch):
@@ -652,6 +655,230 @@ def test_set_many_reads_the_list_once(hb):
     fake.requests.clear()
     call(ctx, "hb_set_many", changes=[change("Kitchen Lamp", "On", False), change("Front Door", "LockTargetState", 1)])
     assert sum(1 for r in fake.requests if r == ("GET", "/api/accessories")) == 1
+
+
+# ------------------------------------------------------------------ accessory filter
+
+
+def names(out):
+    return {a["name"] for a in out["accessories"]}
+
+
+def test_deny_by_name_hides_from_listings(hb):
+    _, ctx = hb
+    ctx.config["accessory_denylist"] = ["front door"]
+    out = call(ctx, "hb_list_accessories")
+    assert names(out) == {"Living Room Lamp", "Kitchen Lamp", "Office Temperature", "Hallway Thermostat"}
+    assert out["count"] == 4 and out["hidden_by_filter"] == 1
+    text = ctx.commands["homebridge"]("")
+    assert "Front Door" not in text and "4 accessories" in text
+
+
+@pytest.mark.parametrize("pattern, hidden", [
+    ("*lamp*", 2), ("Living Room *", 1), ("LIVING ROOM LAMP", 1),
+    ("type:Light*", 2), ("type:lightbulb", 2), ("TYPE: Lightbulb", 2),
+])
+def test_deny_patterns_by_glob_and_type(hb, pattern, hidden):
+    _, ctx = hb
+    ctx.config["accessory_denylist"] = [pattern]
+    out = call(ctx, "hb_list_accessories")
+    assert "Living Room Lamp" not in names(out) and "Front Door" in names(out)
+    assert out["hidden_by_filter"] == hidden and out["count"] == 5 - hidden
+
+
+def test_patterns_match_the_whole_name_and_both_type_spellings(hb):
+    _, ctx = hb
+    ctx.config["accessory_denylist"] = ["lamp"]  # not a substring match
+    assert call(ctx, "hb_list_accessories")["count"] == 5
+    for spelling in ("type:Lock Mechanism", "type:LockMechanism", "type:lock*"):
+        ctx.config["accessory_denylist"] = [spelling]
+        assert "Front Door" not in names(call(ctx, "hb_list_accessories")), spelling
+    ctx.config["accessory_denylist"] = ["type:"]  # empty glob: ignored
+    assert call(ctx, "hb_list_accessories")["count"] == 5
+
+
+def test_deny_by_id_and_other_names(hb):
+    fake, ctx = hb
+    ctx.config["accessory_denylist"] = [_svc(fake, "Front Door")["uniqueId"].upper(), "upstairs heat"]
+    assert names(call(ctx, "hb_list_accessories")) == {"Living Room Lamp", "Kitchen Lamp", "Office Temperature"}
+
+
+def test_name_pattern_matches_the_ui_name(hb):
+    fake, ctx = hb
+    fake.layouts[USERNAME] = [{"name": "Default Room", "isDefault": True, "services": [
+        layout_entry(_svc(fake, "Living Room Lamp"), customName="Reading Lamp"),
+    ]}]
+    ctx.config["accessory_denylist"] = ["reading*"]
+    assert "Living Room Lamp" not in names(call(ctx, "hb_list_accessories"))
+    out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
+    assert "reading*" in out["error"]
+
+
+def test_comma_separated_string_works_like_a_list(hb):
+    _, ctx = hb
+    ctx.config["accessory_denylist"] = " front door, kitchen lamp ,,"  # from hermes config set
+    out = call(ctx, "hb_list_accessories")
+    assert out["hidden_by_filter"] == 2 and "Kitchen Lamp" not in names(out)
+
+
+def test_hidden_accessory_is_refused_without_a_request(hb):
+    fake, ctx = hb
+    door = _svc(fake, "Front Door")
+    ctx.config["accessory_denylist"] = ["type:Lock*"]
+    fake.requests.clear()
+    for args in ({"accessory": "Front Door"}, {"accessory": door["uniqueId"]}):
+        out = call(ctx, "hb_get_accessory", **args)
+        assert "accessory filter" in out["error"] and "Front Door" in out["error"]
+        assert "type:Lock*" in out["error"] and "accessory_denylist" in out["error"]
+        assert "plugins.entries.hermes-homebridge.settings.accessory_denylist" in out["error"]
+        assert "values" not in out
+    out = call(ctx, "hb_set", accessory="front door", characteristic="LockTargetState", value=1)
+    assert "accessory filter" in out["error"] and "allow_unsecure" not in out["error"]
+    assert not any(p.endswith(door["uniqueId"]) for _, p in fake.requests)
+    assert puts(fake) == []
+
+
+def test_hidden_accessory_does_not_make_a_name_ambiguous(hb):
+    fake, ctx = hb
+    ctx.config["accessory_denylist"] = ["kitchen*"]
+    out = call(ctx, "hb_set", accessory="lamp", characteristic="On", value=True)
+    assert out["success"] and out["accessory"] == "Living Room Lamp"
+
+
+def test_allow_list_limits_and_deny_wins(hb):
+    _, ctx = hb
+    ctx.config["accessory_allowlist"] = ["*lamp*", "type:Thermostat"]
+    out = call(ctx, "hb_list_accessories")
+    assert names(out) == {"Living Room Lamp", "Kitchen Lamp", "Hallway Thermostat"}
+    assert out["hidden_by_filter"] == 2
+    out = call(ctx, "hb_get_accessory", accessory="Front Door")
+    assert "'Front Door' is not on accessory_allowlist" in out["error"]
+    assert "settings.accessory_allowlist" in out["error"]
+    ctx.config["accessory_denylist"] = ["kitchen lamp"]
+    assert names(call(ctx, "hb_list_accessories")) == {"Living Room Lamp", "Hallway Thermostat"}
+    assert "accessory_denylist" in call(ctx, "hb_get_accessory", accessory="Kitchen Lamp")["error"]
+
+
+def test_set_many_with_a_hidden_accessory_writes_nothing(hb):
+    fake, ctx = hb
+    ctx.config["accessory_denylist"] = ["front door"]
+    out = call(ctx, "hb_set_many", changes=[
+        change("Kitchen Lamp", "On", False),
+        change("Front Door", "LockTargetState", 1),
+    ])
+    assert "Nothing was written" in out["error"]
+    [problem] = out["problems"]
+    assert problem["index"] == 1 and "accessory filter" in problem["error"]
+    assert puts(fake) == []
+
+
+def test_room_patterns(hb):
+    fake, ctx = hb
+    set_rooms(fake)
+    ctx.config["accessory_denylist"] = ["room:study"]
+    out = call(ctx, "hb_list_accessories")
+    assert names(out) == {"Front Door", "Living Room Lamp", "Hallway Thermostat"}
+    assert out["rooms"] == ["Default Room", "Lounge", "Study"]  # rooms stay as the layout says
+    assert call(ctx, "hb_list_accessories", room="Study")["count"] == 0
+    assert "room:study" in call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False)["error"]
+    ctx.config["accessory_denylist"] = []
+    ctx.config["accessory_allowlist"] = ["room:Lou*"]
+    assert names(call(ctx, "hb_list_accessories")) == {"Living Room Lamp", "Hallway Thermostat"}
+
+
+def test_room_pattern_fails_closed_without_the_layout(hb):
+    fake, ctx = hb
+    set_rooms(fake)
+    fake.layout_broken = True
+    ctx.config["accessory_denylist"] = ["room:Study"]
+    for out in (call(ctx, "hb_list_accessories"),
+                call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False),
+                call(ctx, "hb_set_many", changes=[change("Living Room Lamp", "On", True)])):
+        assert "room layout could not be read" in out["error"] and "accessories" not in out
+    assert "room layout could not be read" in ctx.commands["homebridge"]("")
+    assert puts(fake) == []
+    # other patterns do not need the layout: losing it only loses rooms, as before
+    ctx.config["accessory_denylist"] = ["type:Lock*"]
+    out = call(ctx, "hb_list_accessories")
+    assert out["count"] == 4 and "rooms" not in out
+
+
+def test_room_allow_list_without_rooms_explains_the_empty_list(hb):
+    _, ctx = hb
+    ctx.config["accessory_allowlist"] = ["room:Study"]
+    out = call(ctx, "hb_list_accessories")
+    assert out["count"] == 0 and out["hidden_by_filter"] == 5
+    assert "accessory filter hides all 5" in out["note"] and "No rooms are set up" in out["note"]
+    assert "accessory filter hides all 5" in ctx.commands["homebridge"]("")
+
+
+def test_hidden_tv_inputs_and_speaker_are_left_out(server):
+    _, ctx = server(tv=True, config={"accessory_denylist": ["HDMI 3", "type:Television Speaker"]})
+    out = call(ctx, "hb_get_accessory", accessory="Den TV")
+    assert [i["name"] for i in out["inputs"]] == ["Game Console", "Streaming Box"]
+    assert "speaker" not in out
+
+
+def test_read_only_accessory_is_listed_and_read_but_never_written(hb):
+    fake, ctx = hb
+    ctx.config["read_only_accessories"] = ["type:Lock*"]
+    out = call(ctx, "hb_list_accessories")
+    door = next(a for a in out["accessories"] if a["name"] == "Front Door")
+    assert door["read_only"] is True and door["writable"] == []
+    assert door["values"] == {"LockCurrentState": 1, "LockTargetState": 1}
+    assert "hidden_by_filter" not in out and out["count"] == 5
+    lamp = next(a for a in out["accessories"] if a["name"] == "Living Room Lamp")
+    assert "read_only" not in lamp
+    detail = call(ctx, "hb_get_accessory", accessory="Front Door")
+    assert detail["read_only"] is True and detail["characteristics"]
+    for value in (1, 0):  # locking, and an unlock the guard would refuse anyway
+        out = call(ctx, "hb_set", accessory="Front Door", characteristic="LockTargetState", value=value)
+        assert out["blocked"] is True and out["read_only"] is True
+        assert "Front Door" in out["error"] and "type:Lock*" in out["error"]
+        assert "settings.read_only_accessories" in out["error"]
+        assert "allow_unsecure_actions" not in out["error"]
+    assert puts(fake) == []
+    assert "Front Door (Lock Mechanism) [read-only]:" in ctx.commands["homebridge"]("")
+    assert "[read-only]" not in ctx.commands["homebridge"]("living")
+
+
+def test_whole_plugin_read_only(hb):
+    fake, ctx = hb
+    ctx.config["read_only_accessories"] = "*"
+    out = call(ctx, "hb_list_accessories")
+    assert out["count"] == 5 and all(a["read_only"] for a in out["accessories"])
+    assert call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False)["read_only"] is True
+    out = call(ctx, "hb_set_many", changes=[change("Kitchen Lamp", "On", False), change("Upstairs Heat", "TargetTemperature", 21)])
+    assert out["summary"] == {"blocked": 2}
+    assert puts(fake) == []
+
+
+def test_set_many_reports_read_only_as_blocked_and_runs_the_rest(hb):
+    fake, ctx = hb
+    ctx.config["read_only_accessories"] = ["kitchen lamp"]
+    out = call(ctx, "hb_set_many", changes=[
+        change("Kitchen Lamp", "On", False),
+        change("Living Room Lamp", "On", True),
+    ])
+    assert out["summary"] == {"done": 1, "blocked": 1}
+    blocked, done = out["results"]
+    assert blocked["status"] == "blocked" and blocked["read_only"] is True and blocked["blocked"] is True
+    assert "read_only_accessories" in blocked["error"] and blocked["now"] is None
+    assert done["status"] == "done" and "read_only" not in done
+    assert puts(fake) == [f"/api/accessories/{_svc(fake, 'Living Room Lamp')['uniqueId']}"]
+
+
+def test_filter_changes_apply_on_the_next_call(hb):
+    _, ctx = hb
+    assert call(ctx, "hb_list_accessories")["count"] == 5
+    ctx.config["accessory_denylist"] = ["front door"]
+    assert call(ctx, "hb_list_accessories")["count"] == 4
+    ctx.config["read_only_accessories"] = ["kitchen lamp"]
+    assert call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False)["read_only"] is True
+    ctx.config["accessory_denylist"] = []
+    ctx.config["read_only_accessories"] = []
+    assert call(ctx, "hb_list_accessories")["count"] == 5
+    assert call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False)["success"]
 
 
 @pytest.fixture()

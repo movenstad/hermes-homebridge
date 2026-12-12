@@ -9,7 +9,9 @@ HB_LIST_ACCESSORIES = {
         "name, when those differ), type, room, current values (On, Brightness, "
         "CurrentTemperature, ...) and the characteristics that can be set. The answer lists the "
         "room names under 'rooms' when rooms are set up. 'fault': true means the device reports "
-        "a fault (often unreachable), so its values may be stale. Use it to answer 'what is "
+        "a fault (often unreachable), so its values may be stale. 'read_only': true means the "
+        "user allows reading it but never changing it. The user can hide accessories from "
+        "Hermes; 'hidden_by_filter' counts them. Use it to answer 'what is "
         "on', 'what is the temperature', 'which lights are on in the office', or to find the "
         "name or id before hb_set."
     ),
@@ -67,7 +69,7 @@ HB_SET = {
         "Mute/VolumeSelector (TV speaker), LockTargetState 1 lock/0 unlock, TargetDoorState "
         "1 close/0 open. Call once per characteristic; for several changes at once (a room's "
         "lights) use hb_set_many. Unlocking, opening garage doors and disarming alarms are "
-        "blocked unless the user allowed them."
+        "blocked unless the user allowed them. Read-only accessories are always blocked."
     ),
     "parameters": {
         "type": "object",
@@ -100,7 +102,8 @@ HB_SET_MANY = {
         "this tool does not pick accessories by room. Characteristics and values are the same "
         "as for hb_set. If any name matches nothing or several accessories, nothing is written "
         "and the problems come back. Otherwise the changes run in order, each with its own "
-        "result: status done, failed, blocked (unlock/open/disarm not allowed), skipped_fault "
+        "result: status done, failed, blocked (unlock/open/disarm not allowed, or read_only: "
+        "true for an accessory the user made read-only), skipped_fault "
         "(the device reports a fault, so no write was sent) or not_started (time ran out; send "
         "those again). differs: true means the read-back does not show the requested value yet. "
         "At most 20 changes per call."

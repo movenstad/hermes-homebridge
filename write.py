@@ -98,8 +98,8 @@ def write(
     allow_unsecure: bool,
 ) -> dict:
     """Set one characteristic and read it back. Returns the tool's answer for this accessory:
-    ``success`` with ``before`` and ``now``, or an ``error`` (not writable, ``blocked`` by the
-    guard, or refused by Homebridge)."""
+    ``success`` with ``before`` and ``now``, or an ``error`` (``blocked`` and ``read_only`` by
+    the accessory filter, not writable, ``blocked`` by the guard, or refused by Homebridge)."""
     return write_and_read_back(client, acc, characteristic, value, allow_unsecure=allow_unsecure)[0]
 
 
@@ -113,6 +113,17 @@ def write_and_read_back(
 ) -> tuple[dict, Accessory]:
     """``write()``, plus the accessory as the read-back shows it (``acc`` itself when there was
     no read-back), so a batch can start the next change to it from there."""
+    # Read-only (the accessory filter's verdict, set by Home) comes first: before matching
+    # names and before the guard, so the answer never suggests allow_unsecure_actions.
+    if acc.read_only is not None:
+        return {
+            "error": f"Refused: '{acc.name}' is read-only. It matches '{acc.read_only}' in "
+                     f"read_only_accessories, so Hermes can read it but never change it. This is "
+                     f"the user's setting. They can change it with: hermes config set "
+                     f"{CONFIG_PATH}.read_only_accessories",
+            "blocked": True,
+            "read_only": True,
+        }, acc
     writable = acc.writable()
     name = writable_name(acc, characteristic)
     # matched case-insensitively before the guard, so "locktargetstate" is guarded too

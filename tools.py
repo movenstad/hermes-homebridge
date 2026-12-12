@@ -12,9 +12,10 @@ import json
 import logging
 from typing import Any, Callable
 
+from .accessory_filter import AccessoryFilter
 from .batch import write_batch
 from .client import HomebridgeError, connect
-from .home import Home, ToolError
+from .home import NO_ROOMS, Home, ToolError
 from .settings import CONFIG_PATH, Settings, is_configured
 from .write import write
 
@@ -23,6 +24,12 @@ logger = logging.getLogger(__name__)
 EMPTY_NOTE = (
     "Homebridge returned no accessories. Accessory control needs Homebridge in insecure mode "
     "(Homebridge UI > Settings)."
+)
+
+FILTERED_NOTE = (
+    "The accessory filter hides all {count} accessories, so there is nothing to show. This is "
+    "the user's setting, not a Homebridge problem. They are chosen with {path}.accessory_denylist "
+    "and accessory_allowlist."
 )
 
 
@@ -48,17 +55,33 @@ def _arg(args: dict, key: str) -> str:
     return str(args.get(key) or "").strip()
 
 
+def _home(settings: Settings) -> Home:
+    """A Home for one call, with the accessory filter as the settings say right now."""
+    return Home(connect(settings), AccessoryFilter.from_settings(settings))
+
+
+def _all_hidden_note(h: Home) -> str:
+    note = FILTERED_NOTE.format(count=len(h.hidden), path=CONFIG_PATH)
+    if h.filter.needs_rooms and not h.rooms():
+        note += " The filter has room: patterns, and with no rooms set up they match nothing. " + NO_ROOMS
+    return note
+
+
 def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
     def home() -> Home:
-        return Home(connect(settings))
+        return _home(settings)
 
     def list_accessories(args: dict) -> dict:
         h = home()
         query, room = _arg(args, "query"), _arg(args, "room")
         rows = [a.row() for a in h.select(room=room, query=query)]
-        if not rows and not query and not room:
+        if not rows and not query and not room and not h.hidden:
             return {"count": 0, "accessories": [], "note": EMPTY_NOTE}
         out: dict[str, Any] = {"count": len(rows), "accessories": rows}
+        if h.hidden:
+            out["hidden_by_filter"] = len(h.hidden)
+            if not h.accessories:
+                out["note"] = _all_hidden_note(h)
         if h.rooms():
             out["rooms"] = h.rooms()
         return out
@@ -123,11 +146,13 @@ def slash_command(settings: Settings, raw_args: str) -> str:
 
 
 def _listing(settings: Settings, query: str) -> str:
-    h = Home(connect(settings))
+    h = _home(settings)
     found = h.select(query=query)
     rooms = h.rooms()
     if not found:
-        return f"No accessories match '{query}'." if query else "Homebridge returned no accessories."
+        if query:
+            return f"No accessories match '{query}'."
+        return _all_hidden_note(h) if h.hidden else "Homebridge returned no accessories."
     lines = []
     current_room = None
     for a in found:
@@ -137,8 +162,9 @@ def _listing(settings: Settings, query: str) -> str:
         vals = ", ".join(f"{k} {_fmt_value(v)}" for k, v in a.state().items())
         aliases = a.other_names()
         also = f" [also: {', '.join(aliases)}]" if aliases else ""
+        read_only = " [read-only]" if a.read_only is not None else ""
         fault = " [fault, values may be stale]" if a.fault else ""
-        lines.append(f"- {a.name} ({a.type}){also}{fault}: {vals or 'no readable state'}")
+        lines.append(f"- {a.name} ({a.type}){also}{read_only}{fault}: {vals or 'no readable state'}")
     count = len(found)
     head = f"Homebridge at {settings.url}, {count} {'accessory' if count == 1 else 'accessories'}"
     return head + ("" if not query else f" matching '{query}'") + "\n" + "\n".join(lines)

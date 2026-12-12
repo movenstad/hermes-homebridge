@@ -42,5 +42,17 @@ _Avoid_: bulk, group, scene (a scene is a saved, named batch).
 **Guard**: the refusal to unlock, open or disarm unless the user turned on
 `allow_unsecure_actions`. Part of every write.
 
+**Accessory filter**: the user's three lists of patterns (`accessory_denylist`,
+`accessory_allowlist`, `read_only_accessories`), built from the settings for each call. `Home`
+applies it, and `write()` refuses what it makes read-only. The `AccessoryFilter` class in
+`accessory_filter.py`.
+
+**Hidden**: excluded by the accessory filter's deny or allow list. A hidden accessory is left
+out of every listing and refused by every tool.
+_Avoid_ for the UI's own hidden services (Protocol Information and the like): those are left
+out, not hidden.
+
+**Read-only**: visible, but matched by `read_only_accessories`, so it is never written to.
+
 **Connection**: the client for the current settings, with its login token and TLS setup, from
 `connect()` in `client.py`. Shared by calls with the same settings.
