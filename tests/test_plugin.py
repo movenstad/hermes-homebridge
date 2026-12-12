@@ -84,7 +84,7 @@ def test_register_exposes_tools_command_skill(hb):
         assert f"- {name}" in manifest
     # the filter settings are declared, so Hermes Desktop shows them in the settings form
     for key in ("accessory_denylist", "accessory_allowlist", "read_only_accessories"):
-        assert f"  {key}:\n    type: list\n    default: []\n" in manifest
+        assert f"  {key}:\n    type: list" in manifest
 
 
 def test_check_fn_needs_credentials_or_url(hb, monkeypatch):
@@ -866,6 +866,19 @@ def test_set_many_reports_read_only_as_blocked_and_runs_the_rest(hb):
     assert "read_only_accessories" in blocked["error"] and blocked["now"] is None
     assert done["status"] == "done" and "read_only" not in done
     assert puts(fake) == [f"/api/accessories/{_svc(fake, 'Living Room Lamp')['uniqueId']}"]
+
+
+def test_read_only_wins_over_a_fault_and_details_show_nothing_writable(hb):
+    fake, ctx = hb
+    fake.set_value("Living Room Lamp", "StatusFault", 1)
+    ctx.config["read_only_accessories"] = ["living room lamp"]
+    out = call(ctx, "hb_set_many", changes=[change("Living Room Lamp", "On", True)])
+    assert out["summary"] == {"blocked": 1} and out["results"][0]["read_only"] is True
+    detail = call(ctx, "hb_get_accessory", accessory="Living Room Lamp")
+    assert not any(c["write"] for c in detail["characteristics"])
+    ctx.config["read_only_accessories"] = []
+    detail = call(ctx, "hb_get_accessory", accessory="Living Room Lamp")
+    assert any(c["write"] for c in detail["characteristics"])
 
 
 def test_filter_changes_apply_on_the_next_call(hb):

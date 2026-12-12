@@ -62,6 +62,11 @@ class _Pattern:
     def is_id(self) -> bool:
         return self.kind == "name" and bool(_ID.match(self.glob))
 
+    @property
+    def needs_layout(self) -> bool:
+        """Can a room or a UI name (both from the layout) decide this pattern?"""
+        return self.kind == "room" or (self.kind == "name" and self.glob != "*" and not self.is_id)
+
     def matches(self, acc: "Accessory") -> bool:
         if self.kind == "room":
             return bool(acc.room) and fnmatchcase(acc.room.lower(), self.glob)
@@ -88,21 +93,21 @@ class AccessoryFilter:
 
     @classmethod
     def from_settings(cls, settings) -> "AccessoryFilter":
-        return cls(settings.accessory_denylist, settings.accessory_allowlist, settings.read_only_accessories)
+        return cls(settings.list_setting(DENY), settings.list_setting(ALLOW), settings.list_setting(READ_ONLY))
 
     @property
-    def _all(self) -> list[_Pattern]:
+    def _patterns(self) -> list[_Pattern]:
         return self._deny + self._allow + self._read_only
 
     @property
     def needs_rooms(self) -> bool:
         """A room: pattern is configured, so rooms must be known before filtering."""
-        return any(p.kind == "room" for p in self._all)
+        return any(p.kind == "room" for p in self._patterns)
 
     @property
     def needs_layout(self) -> bool:
         """Rooms or UI names (both from the layout) can decide a pattern."""
-        return any(p.kind == "room" or (p.kind == "name" and not p.is_id) for p in self._all)
+        return any(p.needs_layout for p in self._patterns)
 
     def hidden(self, acc: "Accessory") -> Optional[Verdict]:
         """Why the accessory is hidden, or None when it is visible."""

@@ -13,9 +13,9 @@ import re
 from typing import Any, Optional
 
 from .accessory import Accessory
-from .accessory_filter import AccessoryFilter
+from .accessory_filter import ALLOW, DENY, READ_ONLY, AccessoryFilter
 from .client import HomebridgeClient, HomebridgeError
-from .settings import CONFIG_PATH
+from .settings import CONFIG_PATH, set_hint
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +32,8 @@ def layout_needed(exc: Exception) -> str:
     return (
         f"The accessory filter uses room: patterns, and the room layout could not be read "
         f"({exc}). Nothing is shown or changed until it can be read, so no accessory slips "
-        f"through. Try again, or remove the room: patterns from {CONFIG_PATH}.accessory_denylist, "
-        f"accessory_allowlist and read_only_accessories."
+        f"through. Try again, or remove the room: patterns from {CONFIG_PATH}.{DENY}, {ALLOW} "
+        f"and {READ_ONLY}."
     )
 
 
@@ -78,9 +78,9 @@ def apply_layout(layout: Any, accessories: list[Accessory]) -> list[str]:
 
 
 class Home:
-    def __init__(self, client: HomebridgeClient, accessory_filter: Optional[AccessoryFilter] = None):
+    def __init__(self, client: HomebridgeClient, accessory_filter: AccessoryFilter):
         self.client = client
-        self.filter = accessory_filter or AccessoryFilter()
+        self.filter = accessory_filter
         self._all: Optional[list[Accessory]] = None
         self._accessories: Optional[list[Accessory]] = None
         self._hidden: list[Accessory] = []
@@ -106,24 +106,29 @@ class Home:
             self._all = accessories
         return self._all
 
+    def _apply_filter(self) -> None:
+        """Split every accessory into visible and hidden, and mark the read-only ones."""
+        if self._accessories is not None:
+            return
+        self._accessories, self._hidden = [], []
+        for acc in self._everything():
+            if self.filter.hidden(acc):
+                self._hidden.append(acc)
+            else:
+                verdict = self.filter.read_only(acc)
+                acc.read_only_pattern = verdict.pattern if verdict else None
+                self._accessories.append(acc)
+
     @property
     def accessories(self) -> list[Accessory]:
         """Every accessory the tools may see: the accessory filter's hidden ones left out."""
-        if self._accessories is None:
-            self._accessories, self._hidden = [], []
-            for acc in self._everything():
-                if self.filter.hidden(acc):
-                    self._hidden.append(acc)
-                else:
-                    verdict = self.filter.read_only(acc)
-                    acc.read_only = verdict.pattern if verdict else None
-                    self._accessories.append(acc)
+        self._apply_filter()
         return self._accessories
 
     @property
     def hidden(self) -> list[Accessory]:
         """The accessories the accessory filter hides. Only for counting and refusing."""
-        self.accessories
+        self._apply_filter()
         return self._hidden
 
     def rooms(self) -> list[str]:
@@ -155,19 +160,20 @@ class Home:
         def exact(among: list[Accessory]) -> list[Accessory]:
             return [a for a in among if wanted in (n.lower() for n in a.names())]
 
+        def exact_or_words(among: list[Accessory]) -> list[Accessory]:
+            return exact(among) or [a for a in among if a.matches(accessory)]
+
         candidates = exact(self.accessories)
         if len(candidates) == 1:
             return candidates[0]
         # Only now is the layout worth a request: a UI name, "office lamp", or candidates that
         # show their room.
         self.rooms()
-        candidates = exact(self.accessories) or [a for a in self.accessories if a.matches(accessory)]
+        candidates = exact_or_words(self.accessories)
         if len(candidates) == 1:
             return candidates[0]
         if not candidates:
-            self._refuse_hidden(
-                accessory, exact(self.hidden) or [a for a in self.hidden if a.matches(accessory)]
-            )
+            self._refuse_hidden(accessory, exact_or_words(self.hidden))
             raise ToolError({
                 "error": f"No accessory matches '{accessory}'. Call hb_list_accessories to see the names."
             })
@@ -181,19 +187,18 @@ class Home:
         so the agent stops instead of looking for it under other names."""
         if not hidden:
             return
-        reasons = []
+        reasons, settings = [], set()
         for acc in hidden[:5]:
             verdict = self.filter.hidden(acc)
+            settings.add(verdict.setting)
             if verdict.pattern is not None:
                 reasons.append(f"'{acc.name}' matches '{verdict.pattern}' in {verdict.setting}")
             else:
                 reasons.append(f"'{acc.name}' is not on {verdict.setting}")
-        settings = sorted({self.filter.hidden(a).setting for a in hidden[:5]})
         raise ToolError({
             "error": f"'{asked}' is excluded by the accessory filter: {'; '.join(reasons)}. This is "
                      f"the user's setting, not a fault. Do not look for it under another name. "
-                     f"The user can change it with: hermes config set "
-                     + " or ".join(f"{CONFIG_PATH}.{s}" for s in settings),
+                     f"The user can change it with: " + " or ".join(set_hint(s) for s in sorted(settings)),
         })
 
     def select(self, room: str = "", query: str = "") -> list[Accessory]:

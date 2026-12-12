@@ -12,8 +12,9 @@ from __future__ import annotations
 from typing import Any
 
 from .accessory import FAULT_NOTE, Accessory, normalize
+from .accessory_filter import READ_ONLY
 from .client import HomebridgeClient, HomebridgeError
-from .settings import CONFIG_PATH
+from .settings import set_hint
 
 # Writes that make the home less secure. Blocked unless the user turns on the
 # allow_unsecure_actions setting. Values from HAP-NodeJS CharacteristicDefinitions.ts:
@@ -115,12 +116,11 @@ def write_and_read_back(
     no read-back), so a batch can start the next change to it from there."""
     # Read-only (the accessory filter's verdict, set by Home) comes first: before matching
     # names and before the guard, so the answer never suggests allow_unsecure_actions.
-    if acc.read_only is not None:
+    if acc.read_only:
         return {
-            "error": f"Refused: '{acc.name}' is read-only. It matches '{acc.read_only}' in "
-                     f"read_only_accessories, so Hermes can read it but never change it. This is "
-                     f"the user's setting. They can change it with: hermes config set "
-                     f"{CONFIG_PATH}.read_only_accessories",
+            "error": f"Refused: '{acc.name}' is read-only. It matches '{acc.read_only_pattern}' in "
+                     f"{READ_ONLY}, so Hermes can read it but never change it. This is the user's "
+                     f"setting. They can change it with: {set_hint(READ_ONLY)}",
             "blocked": True,
             "read_only": True,
         }, acc
@@ -138,7 +138,7 @@ def write_and_read_back(
         return {
             "error": f"Refused: setting {name} to {value!r} would unlock, open or disarm "
                      f"'{acc.name}'. This plugin blocks that by default. The user can allow it "
-                     f"with: hermes config set {CONFIG_PATH}.allow_unsecure_actions true",
+                     f"with: {set_hint('allow_unsecure_actions')} true",
             "blocked": True,
         }, acc
     before = acc.value(name)

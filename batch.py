@@ -112,7 +112,7 @@ def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
         if stopped:
             results.append(_result(acc, characteristic, value, "not_started"))
             continue
-        if acc.fault:
+        if acc.fault and not acc.read_only:  # read-only is the lasting reason: write() says so
             results.append(_result(acc, characteristic, value, "skipped_fault"))
             continue
         out, updated = write_and_read_back(

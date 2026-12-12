@@ -103,8 +103,8 @@ hermes config set plugins.entries.hermes-homebridge.settings.accessory_denylist 
 hermes config set plugins.entries.hermes-homebridge.settings.read_only_accessories "*"
 ```
 
-Or as YAML lists in `config.yaml`, which is easier to read for long lists and the only way to
-write a pattern that contains a comma:
+Or as YAML lists in `config.yaml`. They are easier to read for long lists, and a comma inside
+a YAML list entry is kept, so a pattern can contain one:
 
 ```yaml
 plugins:

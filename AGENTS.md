@@ -91,7 +91,7 @@ say what kind of setup it was (Homebridge and UI versions, plugin type), not who
   in every tool, and the accessory filter covers every tool without code of its own. Build the
   `Home` with `AccessoryFilter.from_settings()`. Read service data through `Accessory`, not
   from the raw dict.
-- Output is read by a model: leave out noise (see `_INTERNAL_*`, `_LIST_SKIP`, hidden service
+- Output is read by a model: leave out noise (see `_INTERNAL_*`, `_LIST_SKIP`, left-out service
   types in `accessory.py`), keep field names stable, report booleans as true/false.
 - Optional extras (rooms, UI names) must not break the basics. If the layout request fails,
   listing and switching still work. The one exception: while the accessory filter has a

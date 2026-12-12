@@ -12,7 +12,7 @@ import json
 import logging
 from typing import Any, Callable
 
-from .accessory_filter import AccessoryFilter
+from .accessory_filter import ALLOW, DENY, AccessoryFilter
 from .batch import write_batch
 from .client import HomebridgeError, connect
 from .home import NO_ROOMS, Home, ToolError
@@ -28,8 +28,7 @@ EMPTY_NOTE = (
 
 FILTERED_NOTE = (
     "The accessory filter hides all {count} accessories, so there is nothing to show. This is "
-    "the user's setting, not a Homebridge problem. They are chosen with {path}.accessory_denylist "
-    "and accessory_allowlist."
+    "the user's setting, not a Homebridge problem. They are chosen with {path}.{deny} and {allow}."
 )
 
 
@@ -61,18 +60,15 @@ def _home(settings: Settings) -> Home:
 
 
 def _all_hidden_note(h: Home) -> str:
-    note = FILTERED_NOTE.format(count=len(h.hidden), path=CONFIG_PATH)
+    note = FILTERED_NOTE.format(count=len(h.hidden), path=CONFIG_PATH, deny=DENY, allow=ALLOW)
     if h.filter.needs_rooms and not h.rooms():
         note += " The filter has room: patterns, and with no rooms set up they match nothing. " + NO_ROOMS
     return note
 
 
 def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
-    def home() -> Home:
-        return _home(settings)
-
     def list_accessories(args: dict) -> dict:
-        h = home()
+        h = _home(settings)
         query, room = _arg(args, "query"), _arg(args, "room")
         rows = [a.row() for a in h.select(room=room, query=query)]
         if not rows and not query and not room and not h.hidden:
@@ -87,7 +83,7 @@ def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
         return out
 
     def get_accessory(args: dict) -> dict:
-        h = home()
+        h = _home(settings)
         acc = h.find(_arg(args, "accessory"))
         out = h.read(acc).detail()
         out.update(acc.tv_parts(h.accessories))
@@ -99,12 +95,12 @@ def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
             return {"error": "No characteristic given (for example On, Brightness, TargetTemperature)."}
         if "value" not in args:
             return {"error": "No value given."}
-        h = home()
+        h = _home(settings)
         acc = h.find(_arg(args, "accessory"))
         return write(h.client, acc, characteristic, args["value"], allow_unsecure=settings.allow_unsecure)
 
     def set_many(args: dict) -> dict:
-        return write_batch(home(), args.get("changes"), allow_unsecure=settings.allow_unsecure)
+        return write_batch(_home(settings), args.get("changes"), allow_unsecure=settings.allow_unsecure)
 
     return {
         "hb_list_accessories": _tool("hb_list_accessories", list_accessories),
@@ -162,7 +158,7 @@ def _listing(settings: Settings, query: str) -> str:
         vals = ", ".join(f"{k} {_fmt_value(v)}" for k, v in a.state().items())
         aliases = a.other_names()
         also = f" [also: {', '.join(aliases)}]" if aliases else ""
-        read_only = " [read-only]" if a.read_only is not None else ""
+        read_only = " [read-only]" if a.read_only else ""
         fault = " [fault, values may be stale]" if a.fault else ""
         lines.append(f"- {a.name} ({a.type}){also}{read_only}{fault}: {vals or 'no readable state'}")
     count = len(found)
