@@ -65,6 +65,10 @@ Let a state change (motion, door opened, leak) wake the agent instead of polling
 
 ## Out of scope
 
+Rejected requests with their reasons are in `.out-of-scope/`.
+
+- The UI layout's `hidden` flag. It is one UI user's display preference. Use the accessory
+  filter instead (`.out-of-scope/ui-layout-hidden-flag.md`, #16).
 - Matter accessories. `GET /api/accessories` lists HAP services only, and the UI controls
   Matter over its socket.
 - HomeKit "No Response". hap-client drops per-characteristic HAP status codes, so a device that
