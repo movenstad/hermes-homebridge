@@ -35,7 +35,8 @@ plugin works as before.
 
 Homebridge names an accessory after what its device plugin reports. Renaming it in Apple Home
 usually does not reach Homebridge, so the plugin cannot know that name. Two names do reach it,
-and the tools show them under `other_names` and accept them anywhere a name goes:
+and the tools show them under `other_names` and accept them anywhere a name goes (folded TV
+inputs aside, see TVs):
 
 - the Apple Home name, for accessories that report it back (`ConfiguredName`). TVs and their
   inputs always do, a few plugins add it to other accessories.
@@ -47,12 +48,13 @@ in as that user, or in the device plugin's settings.
 ## TVs
 
 A TV is several accessories: the Television, its speaker and one Input Source per input.
-Listings show the Television and the speaker but leave the inputs out, as the Homebridge UI
-does. `hb_get_accessory` on the Television lists every input with its identifier and name.
-The inputs can still be read and set by id or name, but a `query` does not find them.
+Listings show the Television and the speaker and fold the inputs into the Television, as the
+Homebridge UI does. `hb_get_accessory` on the Television lists every input with its
+identifier and name. A folded input can still be read and set by id or name, but a `query`
+does not find it.
 
-An input is only left out while its Television is listed. If the accessory filter hides the
-Television, or an input belongs to no Television, the input shows as its own row.
+An input is only folded while its Television is listed, in any room. If the accessory filter
+hides the Television, or an input belongs to no Television, the input shows as its own row.
 
 ## Several changes at once
 
@@ -139,7 +141,9 @@ Things to know:
   An id can still change if the device is paired again or its bridge is reset.
 - A TV is several accessories: the Television, its speaker and one per input. Denying `Den TV`
   hides only the Television. `Den TV*` also covers the speaker when its name starts the same
-  way. Inputs are often named after the port (`HDMI 1`), so check `hb_list_accessories`.
+  way. Inputs are often named after the port (`HDMI 1`). Once the Television is hidden, its
+  inputs show in `hb_list_accessories` as their own rows, so check the list and add
+  `type:Input Source` if you want them gone too.
 - With a `room:` pattern set, the plugin needs the room layout on every call. If it cannot read
   the layout, the call fails instead of risking showing something you denied by room. Without
   rooms set up, `room:` patterns match nothing.

@@ -11,10 +11,10 @@ HB_LIST_ACCESSORIES = {
         "room names under 'rooms' when rooms are set up. 'fault': true means the device reports "
         "a fault (often unreachable), so its values may be stale. 'read_only': true means the "
         "user allows reading it but never changing it. The user can hide accessories from "
-        "Hermes; 'hidden_by_filter' counts them. TV inputs are not listed as rows: "
-        "hb_get_accessory on the Television lists them under 'inputs'. Use it to answer 'what is "
-        "on', 'what is the temperature', 'which lights are on in the office', or to find the "
-        "name or id before hb_set."
+        "Hermes; 'hidden_by_filter' counts them. TV inputs are folded into their Television and "
+        "not listed as rows. hb_get_accessory on the Television lists them under 'inputs'. Use "
+        "it to answer 'what is on', 'what is the temperature', 'which lights are on in the "
+        "office', or to find the name or id before hb_set."
     ),
     "parameters": {
         "type": "object",

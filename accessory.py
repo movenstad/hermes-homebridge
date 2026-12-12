@@ -14,8 +14,8 @@ from typing import Any, Optional
 _SKIP_VALUES = {"Name", "ConfiguredName", "Identify"}
 
 # Services the UI's Accessories page hides too (hiddenTypes in its accessories.service.ts),
-# minus InputSource. TV inputs stay findable by id and name; Home.select() leaves them out of
-# listings while their Television is listed, which lists them as its inputs (tv_parts).
+# minus InputSource. TV inputs stay findable by id and name. Home.select() folds them out of
+# listings while their Television is listed, and the Television lists them (tv_parts).
 _HIDDEN_SERVICE_TYPES = {
     "ProtocolInformation", "LockManagement", "CameraRTPStreamManagement",
     "NFCAccess", "BridgedNode", "History",
@@ -132,8 +132,9 @@ class Accessory:
 
     def is_input_of(self, tv: "Accessory") -> bool:
         """An Input Source on the same accessory and bridge as this Television. The UI goes
-        through the Television's linked iids on that aid and bridge; this does not read
-        ``linked``, so any input on the same accessory counts."""
+        through the Television's linked iids on that aid and bridge (sortIntoRooms() in
+        accessories.service.ts). This does not read ``linked``, so any input on the same
+        accessory counts."""
         return self.hap_type == "InputSource" and tv.hap_type == "Television" and self.same_device(tv)
 
     def is_layout_entry(self, entry: dict) -> bool:

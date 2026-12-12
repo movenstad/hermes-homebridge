@@ -54,7 +54,7 @@ _Avoid_ for the UI's own hidden services (Protocol Information and the like): th
 out, not hidden. Avoid it for folded TV inputs too.
 
 **Folded**: a TV input left out of listings because its Television is listed, which lists it
-under `inputs`. Not hidden: it is still found by id and name and does not count toward
+under `inputs`. Not hidden. It is still found by id and name and does not count toward
 `hidden_by_filter`. An input whose Television is not listed (hidden by the filter, or none
 on the same accessory and bridge) is not folded.
 

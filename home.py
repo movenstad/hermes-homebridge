@@ -205,9 +205,11 @@ class Home:
         """Accessories in a room and/or matching a query, sorted by room (layout order), type
         and name. Raises ToolError for a room that does not exist.
 
-        TV inputs are folded into their Television, as on the UI's Accessories page: an Input
+        TV inputs are folded into their Television, as on the UI's Accessories page. An Input
         Source is left out while a Television on the same accessory is among ``accessories``,
-        whatever its room (the UI never puts an input in a room). ``find`` still finds it."""
+        whatever its room. The UI never puts an input in a room (homebridge-config-ui-x 5.29,
+        ui/src/app/core/accessories/accessories.service.ts, hiddenTypes and sortIntoRooms()).
+        ``find`` still finds it."""
         rooms = self.rooms()
         tvs = [a for a in self.accessories if a.hap_type == "Television"]
         found = [a for a in self.accessories if not any(a.is_input_of(tv) for tv in tvs)]
