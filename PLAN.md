@@ -58,14 +58,16 @@ Let a state change (motion, door opened, leak) wake the agent instead of polling
 
 - `hb_list_accessories` shows every TV input as its own row. Now that the Television detail
   lists them, consider folding Input Source rows away from the list.
-- The UI layout has a per-user `hidden` flag. Decide whether hidden accessories should be left
-  out of listings (they still need to be reachable by id).
 - `StatusActive: false` means a sensor is not working. Consider folding it into `fault`.
 - Before the repository goes public: the early history contains values from a real install, so
   publish from a fresh history.
 
 ## Out of scope
 
+Rejected requests with their reasons are in `.out-of-scope/`.
+
+- The UI layout's `hidden` flag. It is one UI user's display preference. Use the accessory
+  filter instead (`.out-of-scope/ui-layout-hidden-flag.md`, #16).
 - Matter accessories. `GET /api/accessories` lists HAP services only, and the UI controls
   Matter over its socket.
 - HomeKit "No Response". hap-client drops per-characteristic HAP status codes, so a device that
