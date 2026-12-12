@@ -4,7 +4,8 @@ Words this project uses with one meaning. Code, tests, docs and issues use them 
 
 **Accessory**: one service from `GET /api/accessories`, as the plugin shows it, together with
 the room and UI name the layout gives it. A lamp is one accessory. A TV is several: the
-Television, its speaker and each input. The `Accessory` class in `accessory.py`.
+Television, its speaker and each input (listings fold the inputs, see Folded). The
+`Accessory` class in `accessory.py`.
 _Avoid_: device (one device can be several accessories), service (only for the raw HAP term).
 
 **Characteristic**: one value of an accessory, by its HAP type name, such as `On`,
@@ -50,7 +51,12 @@ applies it, and `write()` refuses what it makes read-only. The `AccessoryFilter`
 **Hidden**: excluded by the accessory filter's deny or allow list. A hidden accessory is left
 out of every listing and refused by every tool.
 _Avoid_ for the UI's own hidden services (Protocol Information and the like): those are left
-out, not hidden.
+out, not hidden. Avoid it for folded TV inputs too.
+
+**Folded**: a TV input left out of listings because its Television is listed, which lists it
+under `inputs`. Not hidden: it is still found by id and name and does not count toward
+`hidden_by_filter`. An input whose Television is not listed (hidden by the filter, or none
+on the same accessory and bridge) is not folded.
 
 **Read-only**: visible, but matched by `read_only_accessories`, so it is never written to.
 

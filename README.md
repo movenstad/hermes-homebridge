@@ -44,6 +44,16 @@ and the tools show them under `other_names` and accept them anywhere a name goes
 To make an accessory answer to the name you use, rename it in the Homebridge UI while logged
 in as that user, or in the device plugin's settings.
 
+## TVs
+
+A TV is several accessories: the Television, its speaker and one Input Source per input.
+Listings show the Television and the speaker but leave the inputs out, as the Homebridge UI
+does. `hb_get_accessory` on the Television lists every input with its identifier and name.
+The inputs can still be read and set by id or name, but a `query` does not find them.
+
+An input is only left out while its Television is listed. If the accessory filter hides the
+Television, or an input belongs to no Television, the input shows as its own row.
+
 ## Several changes at once
 
 `hb_set_many` takes a list of changes, each an accessory, a characteristic and a value. For

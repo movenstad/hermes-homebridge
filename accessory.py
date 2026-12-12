@@ -14,7 +14,8 @@ from typing import Any, Optional
 _SKIP_VALUES = {"Name", "ConfiguredName", "Identify"}
 
 # Services the UI's Accessories page hides too (hiddenTypes in its accessories.service.ts),
-# minus InputSource, whose names the agent needs to switch TV inputs.
+# minus InputSource. TV inputs stay findable by id and name; Home.select() leaves them out of
+# listings while their Television is listed, which lists them as its inputs (tv_parts).
 _HIDDEN_SERVICE_TYPES = {
     "ProtocolInformation", "LockManagement", "CameraRTPStreamManagement",
     "NFCAccess", "BridgedNode", "History",
@@ -128,6 +129,12 @@ class Accessory:
         """Services on the same HAP accessory of the same bridge, like a TV and its inputs."""
         bridge = lambda a: (a.raw.get("instance") or {}).get("username")  # noqa: E731
         return self.raw.get("aid") == other.raw.get("aid") and bridge(self) == bridge(other)
+
+    def is_input_of(self, tv: "Accessory") -> bool:
+        """An Input Source on the same accessory and bridge as this Television. The UI goes
+        through the Television's linked iids on that aid and bridge; this does not read
+        ``linked``, so any input on the same accessory counts."""
+        return self.hap_type == "InputSource" and tv.hap_type == "Television" and self.same_device(tv)
 
     def is_layout_entry(self, entry: dict) -> bool:
         """Same order as the UI's servicesMatch(): nameBasedUniqueId, uniqueId, then name fields."""
@@ -299,7 +306,7 @@ class Accessory:
             return {}
         inputs = []
         for s in others:
-            if s.hap_type != "InputSource" or not self.same_device(s):
+            if not s.is_input_of(self):
                 continue
             entry = {"identifier": _int_or_none(s.value("Identifier")), "name": s.configured_name or s.name}
             if _int_or_none(s.value("CurrentVisibilityState")) == 1:

@@ -229,11 +229,85 @@ def test_tv_inputs_and_speaker(server):
     assert call(ctx, "hb_set", accessory="Den TV", characteristic="RemoteKey", value=11)["success"]
     out = call(ctx, "hb_set", accessory=speaker["uniqueId"], characteristic="VolumeSelector", value=0)
     assert out["success"]
-    # an input is found by the name Apple Home gave it
-    out = call(ctx, "hb_list_accessories", query="game console")
-    assert [a["name"] for a in out["accessories"]] == ["HDMI 1"]
     # other accessories get no TV fields
     assert "inputs" not in call(ctx, "hb_get_accessory", accessory="Kitchen Lamp")
+
+
+def tv_inputs(fake):
+    return [s for s in fake.services if s["type"] == "InputSource"]
+
+
+def test_tv_inputs_are_left_out_of_listings(server):
+    _, ctx = server(tv=True)
+    out = call(ctx, "hb_list_accessories")
+    tv = {"Den TV", "Den TV Speaker"}
+    assert tv <= names(out) and not {"HDMI 1", "HDMI 2", "HDMI 3"} & names(out)
+    assert out["count"] == len(out["accessories"]) == 7
+    assert "Input Source" not in {a["type"] for a in out["accessories"]}
+    assert "hidden_by_filter" not in out
+
+
+def test_query_matching_only_tv_inputs_lists_nothing(server):
+    _, ctx = server(tv=True)
+    out = call(ctx, "hb_list_accessories", query="game console")  # an input's Apple Home name
+    assert out == {"count": 0, "accessories": []}
+    assert call(ctx, "hb_list_accessories", query="hdmi")["count"] == 0
+    assert ctx.commands["homebridge"]("game console") == "No accessories match 'game console'."
+    text = ctx.commands["homebridge"]("den")
+    assert "2 accessories matching 'den'" in text and "HDMI" not in text
+    assert "7 accessories" in ctx.commands["homebridge"]("")
+
+
+def test_tv_inputs_are_found_by_id_and_both_names(server):
+    fake, ctx = server(tv=True)
+    hdmi2 = next(s for s in tv_inputs(fake) if s["serviceName"] == "HDMI 2")
+    for name in (hdmi2["uniqueId"], "HDMI 2", "streaming box"):
+        out = call(ctx, "hb_get_accessory", accessory=name)
+        assert out["id"] == hdmi2["uniqueId"] and out["other_names"] == ["Streaming Box"], name
+    out = call(ctx, "hb_set", accessory="Streaming Box", characteristic="ConfiguredName", value="Media Box")
+    assert out["success"] and out["accessory"] == "HDMI 2"
+    out = call(ctx, "hb_set_many", changes=[
+        change("HDMI 1", "IsConfigured", 0),
+        change(hdmi2["uniqueId"], "IsConfigured", 0),
+        change("media box", "ConfiguredName", "Streaming Box"),
+    ])
+    assert out["summary"] == {"done": 3}
+    assert [r["accessory"] for r in out["results"]] == ["HDMI 1", "HDMI 2", "HDMI 2"]
+
+
+def test_tv_inputs_are_folded_in_room_listings(server):
+    fake, ctx = server(tv=True)
+    set_rooms(fake)
+    # the TV goes in a room; the UI never places an input, so they sit in the default room
+    fake.layouts[USERNAME][1]["services"] += [layout_entry(_svc(fake, "Den TV")),
+                                              layout_entry(_svc(fake, "Den TV Speaker"))]
+    out = call(ctx, "hb_list_accessories", room="Default Room")
+    assert names(out) == {"Front Door"} and out["count"] == 1
+    out = call(ctx, "hb_list_accessories", room="Lounge")
+    assert {"Den TV", "Den TV Speaker"} <= names(out) and out["count"] == len(out["accessories"]) == 4
+    assert "HDMI" not in ctx.commands["homebridge"]("")
+
+
+def test_tv_inputs_are_listed_when_their_tv_is_hidden_by_the_filter(server):
+    _, ctx = server(tv=True, config={"accessory_denylist": ["type:Television"]})
+    out = call(ctx, "hb_list_accessories")
+    assert {"HDMI 1", "HDMI 2", "HDMI 3", "Den TV Speaker"} <= names(out)
+    assert "Den TV" not in names(out) and out["hidden_by_filter"] == 1
+    assert [a["name"] for a in call(ctx, "hb_list_accessories", query="game console")["accessories"]] == ["HDMI 1"]
+
+
+def test_tv_input_without_a_tv_is_listed(server):
+    fake, ctx = server(tv=True)
+    fake.services = [s for s in fake.services if s["type"] != "Television"]
+    out = call(ctx, "hb_list_accessories")
+    assert {"HDMI 1", "HDMI 2", "HDMI 3"} <= names(out) and out["count"] == 9
+    # an input on another accessory, or another bridge, is not this TV's input
+    fake, ctx = server(tv=True)
+    for s in tv_inputs(fake)[:2]:
+        s["aid"] = 8
+    tv_inputs(fake)[2]["instance"] = {**tv_inputs(fake)[2]["instance"], "username": "0E:11:22:33:44:66"}
+    assert {"HDMI 1", "HDMI 2", "HDMI 3"} <= names(call(ctx, "hb_list_accessories"))
+    assert "inputs" not in call(ctx, "hb_get_accessory", accessory="Den TV")
 
 
 def test_get_accessory_detail(hb):
