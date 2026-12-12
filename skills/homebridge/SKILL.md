@@ -14,8 +14,9 @@ The `homebridge` toolset talks to the user's Homebridge UI API.
    Names given in Apple Home usually stay in Apple Home, so the user may call an accessory
    something the list does not show. `other_names` holds the names that do reach Homebridge:
    the Apple Home name where the accessory reports it back (TVs and their inputs do), and a
-   name set in the Homebridge UI. All of them work as `query` and in `hb_set`. If the user's
-   name matches nothing, show the likely candidates and ask rather than guess.
+   name set in the Homebridge UI. All of them work as `query` and in `hb_set`. TV inputs are
+   the exception, since listings fold them into the Television (see TVs). If the user's name
+   matches nothing, show the likely candidates and ask rather than guess.
    When rooms are set up, each row has a `room` and the answer lists all of them under `rooms`.
    For "the office lights", use `room` with a name from that list, or put the room in `query`.
    These are the Homebridge UI's rooms, which can differ from the rooms in Apple Home.
@@ -119,9 +120,12 @@ Set the duration before opening, and say how long it will run.
 
 ### TVs
 
-A TV is several rows: the Television itself, a Television Speaker, and one Input Source per
-input. `hb_get_accessory` on the Television lists its `inputs` (identifier and name) and the
-`speaker` id.
+A TV usually shows as two rows, the Television and its Television Speaker. Its inputs are
+folded into the Television, so they are not listed and a `query` with an input's name finds
+nothing. Call `hb_get_accessory` on the Television. It lists the `inputs` (identifier and
+name) and the `speaker` id. To switch input, set the Television's ActiveIdentifier.
+An input only shows as its own row when its Television is not listed (the accessory filter
+hides it, or the input belongs to no Television).
 
 | On | Characteristic | Values |
 |---|---|---|

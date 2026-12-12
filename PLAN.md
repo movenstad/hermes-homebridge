@@ -25,6 +25,7 @@ guessed.
 | 0.7.0 | `hb_set_many`: up to 20 named changes in one call, in order. All names resolved before any write; one result per change (`done`, `failed`, `blocked`, `skipped_fault`, `not_started`); faulted accessories skipped; no new write after 300 s. Accessories are named one by one, never picked by room. Only covered by the fake server so far |
 | 0.7.1 | The "use an http:// URL" hint also shows with newer OpenSSL (`record layer failure`). CI runs pytest on Python 3.11 to 3.14 and the plugin checks |
 | 0.8.0 | Accessory filter: `accessory_denylist`, `accessory_allowlist` and `read_only_accessories`, with name, id, `room:` and `type:` glob patterns. Hidden accessories are left out everywhere and refused by name or id; read-only ones are listed with `read_only: true` and every write is refused before the guard. Room patterns fail closed when the layout cannot be read. Only covered by the fake server so far |
+| 0.9.0 | TV inputs folded out of `hb_list_accessories` and `/homebridge` while their Television is listed, as in the UI. Still found by id and name; the Television detail lists them. Only covered by the fake server so far |
 
 ## Next
 
@@ -56,8 +57,8 @@ Let a state change (motion, door opened, leak) wake the agent instead of polling
 
 ## Smaller items
 
-- `hb_list_accessories` shows every TV input as its own row. Now that the Television detail
-  lists them, consider folding Input Source rows away from the list.
+- The UI layout has a per-user `hidden` flag. Decide whether hidden accessories should be left
+  out of listings (they still need to be reachable by id).
 - `StatusActive: false` means a sensor is not working. Consider folding it into `fault`.
 - Before the repository goes public: the early history contains values from a real install, so
   publish from a fresh history.
