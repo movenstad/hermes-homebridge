@@ -71,6 +71,76 @@ allow the rest:
 hermes config set plugins.entries.hermes-homebridge.settings.allow_unsecure_actions true
 ```
 
+## Limiting what Hermes can see and change
+
+Three optional lists choose which accessories Hermes can reach. All are empty by default, and
+then nothing changes.
+
+| Setting | Effect |
+|---|---|
+| `accessory_denylist` | Hermes never sees these. They are left out of every listing, and every tool refuses them before any request reaches the accessory. |
+| `accessory_allowlist` | When set, Hermes sees only these. An accessory added to Homebridge later stays out until you allow it. |
+| `read_only_accessories` | Hermes lists and reads these but never writes to them. A single `*` makes the whole plugin read-only. |
+
+The deny list always wins over the allow list. The read-only list applies to what is left, and
+it is checked before the unlock guard, so `allow_unsecure_actions` does not open a read-only
+lock.
+
+Each entry is a pattern. Upper and lower case do not matter, and `*` and `?` work as in shell
+globs. A pattern has to match the whole text, so `lamp` matches only an accessory named "lamp",
+while `*lamp*` matches every lamp.
+
+- `room:Study` matches every accessory in that room, including ones you add there later. Rooms
+  come from the Homebridge UI layout (see Rooms).
+- `type:Lock Mechanism` matches by accessory type. The type as the UI shows it and the HAP
+  spelling (`LockMechanism`) both work, and so does `type:Garage*`.
+- Anything else matches any of an accessory's names (its name, the Apple Home name it reports
+  back, the name set in the Homebridge UI) or its id from `hb_list_accessories`.
+
+```bash
+# comma-separated from the command line
+hermes config set plugins.entries.hermes-homebridge.settings.accessory_denylist "type:Lock Mechanism, room:Study"
+hermes config set plugins.entries.hermes-homebridge.settings.read_only_accessories "*"
+```
+
+Or as YAML lists in `config.yaml`. They are easier to read for long lists, and a comma inside
+a YAML list entry is kept, so a pattern can contain one:
+
+```yaml
+plugins:
+  entries:
+    hermes-homebridge:
+      settings:
+        accessory_allowlist:
+          - "*lamp*"
+          - "room:Lounge"
+        read_only_accessories:
+          - "type:Thermostat"
+```
+
+The lists also appear in the Hermes Desktop plugin settings, as JSON boxes. Changes apply on
+the next tool call, without a gateway restart. `/homebridge` follows the same lists and marks
+read-only accessories with `[read-only]`.
+
+Things to know:
+
+- Name patterns follow renames. Renaming an accessory in the Homebridge UI can move it into or
+  out of a list. For entries that must not drift, use `room:`, `type:` or the accessory's id.
+  An id can still change if the device is paired again or its bridge is reset.
+- A TV is several accessories: the Television, its speaker and one per input. Denying `Den TV`
+  hides only the Television. `Den TV*` also covers the speaker when its name starts the same
+  way. Inputs are often named after the port (`HDMI 1`), so check `hb_list_accessories`.
+- With a `room:` pattern set, the plugin needs the room layout on every call. If it cannot read
+  the layout, the call fails instead of risking showing something you denied by room. Without
+  rooms set up, `room:` patterns match nothing.
+- A name set in the Homebridge UI is only known while the layout can be read. If it cannot, a
+  pattern on that name alone matches nothing for that call. The accessory's own name, its Apple
+  Home name, its id and `type:` patterns do not depend on the layout.
+- These lists guard this plugin's tools only. They do not limit the Homebridge UI user Hermes
+  logs in as, and anything else with that user's password can still reach every accessory.
+  Homebridge UI 5.29 has no per-accessory permissions for a UI user (a user is admin or not),
+  so these lists are the only way to scope Hermes to some accessories.
+
 ## Requirements
 
 - Homebridge with the Homebridge UI (tested against Homebridge 2.4.0, UI 5.29.0).
@@ -135,6 +205,9 @@ lighting transition setup, and homebridge-hue's `Resource` and `BrightnessChange
 | `verify_ssl` | `true` | Check the certificate of an `https://` URL. |
 | `ca_file` | empty | PEM certificate to trust for an `https://` URL, such as the UI's self-signed one. |
 | `timeout_seconds` | `25` | Per-request timeout. Listing can be slow with many child bridges. |
+| `accessory_denylist` | empty | Patterns for accessories Hermes never sees. See Limiting what Hermes can see and change. |
+| `accessory_allowlist` | empty | When set, Hermes sees only accessories matching these patterns. |
+| `read_only_accessories` | empty | Patterns for accessories Hermes can read but never change. `*` makes everything read-only. |
 
 ## Limits
 

@@ -14,7 +14,8 @@ A Hermes Agent plugin that reads and controls Homebridge accessories through the
 | `settings.py` | `Settings`: plugin settings and secrets, read on every call |
 | `client.py` | HTTP client and `connect(settings)`: login (password or no-auth), token reuse, TLS, error messages |
 | `accessory.py` | `Accessory`: one service from the API, its values, names, fault, list and detail forms |
-| `home.py` | `Home`: one call's accessories and rooms; `find` one by name, `select` by room or query |
+| `accessory_filter.py` | `AccessoryFilter`: the deny, allow and read-only patterns; no I/O |
+| `home.py` | `Home`: one call's accessories and rooms, with the filter applied; `find` one by name, `select` by room or query |
 | `write.py` | `write()`: the only PUT, with name matching, coercion, the guard and the read-back |
 | `batch.py` | `write_batch()`: several changes in one call, names resolved first, one `write()` each |
 | `tools.py` | Tool handlers and `/homebridge`, one error path for all of them |
@@ -87,11 +88,14 @@ say what kind of setup it was (Homebridge and UI versions, plugin type), not who
   (`_UNSECURE_WRITES`). A new write path (a scene) goes through `write_batch()` or calls
   `write()` per accessory. Never send a PUT from anywhere else.
 - Pick accessories through `Home` (`find`, `select`), so a name or a room means the same thing
-  in every tool. Read service data through `Accessory`, not from the raw dict.
-- Output is read by a model: leave out noise (see `_INTERNAL_*`, `_LIST_SKIP`, hidden service
+  in every tool, and the accessory filter covers every tool without code of its own. Build the
+  `Home` with `AccessoryFilter.from_settings()`. Read service data through `Accessory`, not
+  from the raw dict.
+- Output is read by a model: leave out noise (see `_INTERNAL_*`, `_LIST_SKIP`, left-out service
   types in `accessory.py`), keep field names stable, report booleans as true/false.
 - Optional extras (rooms, UI names) must not break the basics. If the layout request fails,
-  listing and switching still work.
+  listing and switching still work. The one exception: while the accessory filter has a
+  `room:` pattern, a failed layout request fails the call, so nothing denied by room leaks.
 
 ## Writing style for docs and the skill
 

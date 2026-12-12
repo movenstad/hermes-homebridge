@@ -70,10 +70,18 @@ class Accessory:
     Homebridge UI's Accessories page (``ui_name``). Apple Home rooms never reach Homebridge.
     """
 
-    def __init__(self, raw: dict, room: str = "", ui_name: str = ""):
+    def __init__(self, raw: dict, room: str = "", ui_name: str = "",
+                 read_only_pattern: Optional[str] = None):
         self.raw = raw
         self.room = room
         self.ui_name = ui_name
+        # The read_only_accessories pattern that matched, set by Home from the accessory
+        # filter. write() refuses every write while it is set.
+        self.read_only_pattern = read_only_pattern
+
+    @property
+    def read_only(self) -> bool:
+        return self.read_only_pattern is not None
 
     @staticmethod
     def visible(services: Any) -> list["Accessory"]:
@@ -85,8 +93,11 @@ class Accessory:
         ]
 
     def refreshed(self, raw: Any) -> "Accessory":
-        """The same accessory with newer data from the API, keeping room and UI name."""
-        return Accessory(raw, self.room, self.ui_name) if isinstance(raw, dict) else self
+        """The same accessory with newer data from the API, keeping room, UI name and the
+        read-only verdict."""
+        if not isinstance(raw, dict):
+            return self
+        return Accessory(raw, self.room, self.ui_name, self.read_only_pattern)
 
     # ---------------------------------------------------------------- identity
 
@@ -224,7 +235,10 @@ class Accessory:
         """Short form for listings."""
         row = {"id": self.id, "name": self.name, "type": self.type, "values": self.state()}
         settable = self.settable()
-        if settable:
+        if self.read_only:
+            row["read_only"] = True
+            row["writable"] = []
+        elif settable:
             row["writable"] = settable
         if self.bridge:
             row["bridge"] = self.bridge
@@ -248,7 +262,7 @@ class Accessory:
                 "value": normalize(c.get("format"), c.get("value")),
                 "format": c.get("format"),
                 "read": bool(c.get("canRead")),
-                "write": bool(c.get("canWrite")),
+                "write": bool(c.get("canWrite")) and not self.read_only,
             }
             for src, dst in (
                 ("unit", "unit"), ("minValue", "min"), ("maxValue", "max"),
@@ -264,6 +278,8 @@ class Accessory:
         aliases = self.other_names()
         if aliases:
             out["other_names"] = aliases
+        if self.read_only:
+            out["read_only"] = True
         if self.fault:
             out["fault"] = True
             out["fault_note"] = FAULT_NOTE

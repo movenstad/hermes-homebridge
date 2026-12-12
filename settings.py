@@ -14,6 +14,11 @@ PASSWORD_ENV = "HOMEBRIDGE_PASSWORD"
 CONFIG_PATH = "plugins.entries.hermes-homebridge.settings"
 
 
+def set_hint(key: str) -> str:
+    """The command a user runs to change one setting, for error messages."""
+    return f"hermes config set {CONFIG_PATH}.{key}"
+
+
 def _get_secret(name: str) -> Optional[str]:
     try:
         from agent.secret_scope import get_secret
@@ -72,6 +77,17 @@ class Settings:
     def ca_file(self) -> str:
         value = str(self._config("ca_file", "") or "").strip()
         return os.path.expanduser(value) if value else ""
+
+    def list_setting(self, key: str) -> list[str]:
+        """A list setting, such as the accessory filter's. ``hermes config set`` stores a
+        string, so a string is split on commas; a YAML list stays as it is. Entries are
+        trimmed, empty ones dropped."""
+        value = self._config(key, [])
+        if isinstance(value, str):
+            value = value.split(",")
+        if not isinstance(value, (list, tuple)):
+            return []
+        return [str(v).strip() for v in value if v is not None and str(v).strip()]
 
     @property
     def timeout(self) -> float:
