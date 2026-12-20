@@ -26,6 +26,7 @@ guessed.
 | 0.7.1 | The "use an http:// URL" hint also shows with newer OpenSSL (`record layer failure`). CI runs pytest on Python 3.11 to 3.14 and the plugin checks |
 | 0.8.0 | Accessory filter: `accessory_denylist`, `accessory_allowlist` and `read_only_accessories`, with name, id, `room:` and `type:` glob patterns. Hidden accessories are left out everywhere and refused by name or id; read-only ones are listed with `read_only: true` and every write is refused before the guard. Room patterns fail closed when the layout cannot be read. Only covered by the fake server so far |
 | 0.9.0 | TV inputs folded out of `hb_list_accessories` and `/homebridge` while their Television is listed, as in the UI. Still found by id and name; the Television detail lists them. Only covered by the fake server so far |
+| 0.10.0 | `fault: true` also from a sensor's `StatusActive` false, left out of listed values like `StatusFault`; `fault_note` names the signal; `hb_set_many` skips such sensors. Only covered by the fake server so far |
 
 ## Next
 
@@ -57,7 +58,6 @@ Let a state change (motion, door opened, leak) wake the agent instead of polling
 
 ## Smaller items
 
-- `StatusActive: false` means a sensor is not working. Consider folding it into `fault`.
 - Before the repository goes public: the early history contains values from a real install, so
   publish from a fresh history.
 
@@ -70,6 +70,6 @@ Rejected requests with their reasons are in `.out-of-scope/`.
 - Matter accessories. `GET /api/accessories` lists HAP services only, and the UI controls
   Matter over its socket.
 - HomeKit "No Response". hap-client drops per-characteristic HAP status codes, so a device that
-  stops answering just keeps its last values in the UI API. Only `StatusFault`, where a plugin
-  sets it, is visible.
+  stops answering just keeps its last values in the UI API. Only `StatusFault` and a sensor's
+  `StatusActive`, where a plugin sets them, are visible.
 - Apple Home names and rooms that never reach Homebridge.

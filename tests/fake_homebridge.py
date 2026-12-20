@@ -101,6 +101,8 @@ def initial_services():
         ]),
         _service(4, 10, "TemperatureSensor", "Temperature Sensor", "Office Temperature", [
             _char(4, 11, "CurrentTemperature", 21.5, "float", ro, unit="celsius", minValue=-270, maxValue=100),
+            # optional on sensors; HAP-NodeJS: bool, NOTIFY and PAIRED_READ only
+            _char(4, 12, "StatusActive", True, "bool", ro),
         ]),
         _service(5, 10, "LockMechanism", "Lock Mechanism", "Front Door", [
             _char(5, 11, "LockCurrentState", 1, "uint8", ro, minValue=0, maxValue=3),

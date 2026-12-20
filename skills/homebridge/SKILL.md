@@ -57,10 +57,12 @@ something else entirely. When you cannot tell whether an accessory is a light, a
 
 ### Faults and stale values
 
-`fault: true` means the device reports StatusFault 1. With Hue and many other plugins that
-means unreachable, often a wall switch or a power cut. Its On, Brightness and other values are
-then the last known ones: say the device is unreachable instead of reporting them as current,
-and do not count a write to it as done.
+`fault: true` means the device reports StatusFault 1, or a sensor reports StatusActive false.
+`fault_note` says which. StatusFault 1 with Hue and many other plugins means unreachable,
+often a wall switch or a power cut. StatusActive false means the sensor is not working. Either
+way its On, Brightness, temperature and other values are the last known ones: say the device
+is unreachable or not working instead of reporting them as current, and do not count a write
+to it as done.
 
 Without the flag, values can still be stale. When a device stops answering, Homebridge keeps
 its last values and the UI API does not say so ("No Response" in Apple Home is not passed
@@ -143,7 +145,8 @@ Inputs the user hid in Apple Home have `hidden: true`; mention that before switc
 CurrentTemperature, CurrentRelativeHumidity, MotionDetected, OccupancyDetected,
 ContactSensorState (0 closed, 1 open), LeakDetected, SmokeDetected, CarbonMonoxideDetected,
 CurrentAmbientLightLevel (lux), AirQuality (1 excellent to 5 poor, 0 unknown), BatteryLevel,
-StatusLowBattery, StatusActive (false: the sensor is not working). The detectors and
+StatusLowBattery, StatusActive (false: the sensor is not working; listings show that as
+`fault: true` instead of a value, see Faults and stale values). The detectors and
 StatusLowBattery read 1 when something is found (CarbonMonoxideDetected 1: abnormal level);
 MotionDetected is true / false.
 

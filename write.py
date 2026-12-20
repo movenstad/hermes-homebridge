@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .accessory import FAULT_NOTE, Accessory, normalize
+from .accessory import Accessory, normalize
 from .accessory_filter import READ_ONLY
 from .client import HomebridgeClient, HomebridgeError
 from .settings import set_hint
@@ -160,5 +160,5 @@ def write_and_read_back(
     }
     if updated.fault:
         out["fault"] = True
-        out["fault_note"] = FAULT_NOTE
+        out["fault_note"] = updated.fault_note
     return out, updated

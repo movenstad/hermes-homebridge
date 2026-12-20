@@ -26,7 +26,8 @@ accessory is renamed there (TVs and their inputs always have it).
 **Other names**: the configured name and the UI name, when they differ from the service name.
 Each one finds the accessory.
 
-**Fault**: `StatusFault` is 1. The values are the last known ones and may be stale. HomeKit's
+**Fault**: `StatusFault` is 1, or a sensor's `StatusActive` is false (a missing `StatusActive`
+is no fault). The values are the last known ones and may be stale. HomeKit's
 "No Response" is not visible through the UI API, so no fault does not prove the device answers.
 
 **Write**: setting one characteristic on one accessory and reading it back, through `write()` in
