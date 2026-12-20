@@ -68,7 +68,7 @@ same room is only switched when it is on the list.
 - Then the changes run one after another, in the order given. Each one gets its own result
   (`done`, `failed`, `blocked`, `skipped_fault` or `not_started`), and one failure does not
   stop the rest.
-- An accessory that reports a fault is skipped, since the write would not reach it.
+- An accessory that reports a fault is skipped, since the write would likely not take effect.
 - At most 20 changes per call. Each write makes the Homebridge UI reload every accessory, so
   the tool starts no new write after 300 seconds and reports the rest as `not_started`. That
   keeps the call inside Hermes' default 420 second limit for a tool call.

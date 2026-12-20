@@ -145,8 +145,8 @@ Inputs the user hid in Apple Home have `hidden: true`; mention that before switc
 CurrentTemperature, CurrentRelativeHumidity, MotionDetected, OccupancyDetected,
 ContactSensorState (0 closed, 1 open), LeakDetected, SmokeDetected, CarbonMonoxideDetected,
 CurrentAmbientLightLevel (lux), AirQuality (1 excellent to 5 poor, 0 unknown), BatteryLevel,
-StatusLowBattery, StatusActive (false: the sensor is not working; listings show that as
-`fault: true` instead of a value, see Faults and stale values). The detectors and
+StatusLowBattery, StatusActive (false means the sensor is not working). Listings show
+StatusActive false as `fault: true` instead of a value. The detectors and
 StatusLowBattery read 1 when something is found (CarbonMonoxideDetected 1: abnormal level);
 MotionDetected is true / false.
 

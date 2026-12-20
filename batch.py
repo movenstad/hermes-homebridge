@@ -136,7 +136,7 @@ def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
             result.update(before=out["before"], now=out["now"], requested=out["requested"])
             if out.get("fault"):
                 result.update(status="failed", error=READ_BACK_FAULT, fault=True)
-                fault_notes[out["fault_note"]] = None
+                fault_notes[updated.fault_note] = None
             elif result["now"] is not None and result["now"] != result["requested"]:
                 result["differs"] = True
         results.append(result)
