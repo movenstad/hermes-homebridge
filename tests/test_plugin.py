@@ -209,8 +209,43 @@ def test_fault_flag(hb):
     assert detail["fault"] is True and "stale" in detail["fault_note"]
     assert next(c for c in detail["characteristics"] if c["type"] == "StatusFault")["value"] == 1
     assert "Living Room Lamp (Lightbulb) [fault, values may be stale]:" in ctx.commands["homebridge"]("living")
+    assert "StatusFault 1" in detail["fault_note"]
     out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
     assert out["success"] and out["fault"] is True and "unreachable" in out["fault_note"]
+
+
+def test_status_active_false_is_a_fault(hb):
+    fake, ctx = hb
+    sensor = lambda out: next(a for a in out["accessories"] if a["name"] == "Office Temperature")  # noqa: E731
+    row = sensor(call(ctx, "hb_list_accessories"))
+    assert "fault" not in row and row["values"] == {"CurrentTemperature": 21.5}
+
+    fake.set_value("Office Temperature", "StatusActive", 0)  # the sensor reports it is not working
+    row = sensor(call(ctx, "hb_list_accessories"))
+    assert row["fault"] is True and row["values"] == {"CurrentTemperature": 21.5}
+    detail = call(ctx, "hb_get_accessory", accessory="Office Temperature")
+    assert detail["fault"] is True and "StatusActive false" in detail["fault_note"]
+    assert "stale" in detail["fault_note"]
+    assert next(c for c in detail["characteristics"] if c["type"] == "StatusActive")["value"] is False
+    text = ctx.commands["homebridge"]("office")
+    assert "Office Temperature (Temperature Sensor) [fault, values may be stale]: CurrentTemperature 21.5" in text
+    assert "StatusActive" not in text
+    out = call(ctx, "hb_set_many", changes=[change("Office Temperature", "CurrentTemperature", 20)])
+    assert out["summary"] == {"skipped_fault": 1} and "StatusActive false" in out["fault_note"]
+    assert puts(fake) == []
+
+    # both signals: one note, the StatusFault one
+    _svc(fake, "Office Temperature")["serviceCharacteristics"].append(
+        {"type": "StatusFault", "value": 1, "format": "uint8", "canRead": True, "canWrite": False})
+    note = call(ctx, "hb_get_accessory", accessory="Office Temperature")["fault_note"]
+    assert "StatusFault 1" in note and "StatusActive" not in note
+
+    # a sensor without StatusActive is not faulted
+    svc = _svc(fake, "Office Temperature")
+    svc["serviceCharacteristics"] = [c for c in svc["serviceCharacteristics"] if c["type"] == "CurrentTemperature"]
+    svc["values"] = {"CurrentTemperature": 21.5}
+    row = sensor(call(ctx, "hb_list_accessories"))
+    assert "fault" not in row and row["values"] == {"CurrentTemperature": 21.5}
 
 
 def test_tv_inputs_and_speaker(server):

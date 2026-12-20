@@ -18,7 +18,7 @@ import json
 import time
 from typing import Any
 
-from .accessory import FAULT_NOTE, Accessory
+from .accessory import Accessory
 from .home import Home, ToolError
 from .write import READ_BACK_NOTE, requested, writable_name, write_and_read_back
 
@@ -104,6 +104,7 @@ def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
     resolved = _resolve(home, _parse(changes))
     latest: dict[str, Accessory] = {}  # the newest read-back of each accessory written to
     results: list[dict] = []
+    fault_notes: dict[str, None] = {}  # one of each, in order
     start, stopped = _now(), False
     for acc, characteristic, value in resolved:
         acc = latest.get(acc.id, acc)
@@ -114,6 +115,7 @@ def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
             continue
         if acc.fault and not acc.read_only:  # read-only is the lasting reason: write() says so
             results.append(_result(acc, characteristic, value, "skipped_fault"))
+            fault_notes[acc.fault_note] = None
             continue
         out, updated = write_and_read_back(
             home.client, acc, characteristic, value, allow_unsecure=allow_unsecure
@@ -134,6 +136,7 @@ def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
             result.update(before=out["before"], now=out["now"], requested=out["requested"])
             if out.get("fault"):
                 result.update(status="failed", error=READ_BACK_FAULT, fault=True)
+                fault_notes[updated.fault_note] = None
             elif result["now"] is not None and result["now"] != result["requested"]:
                 result["differs"] = True
         results.append(result)
@@ -149,7 +152,7 @@ def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
             f"Hermes' time limit; each write makes Homebridge reload every accessory. Send the "
             f"not_started changes again in a new call."
         )
-    if any(r["status"] == "skipped_fault" or r.get("fault") for r in results):
-        answer["fault_note"] = FAULT_NOTE
+    if fault_notes:
+        answer["fault_note"] = " ".join(fault_notes)
     answer["results"] = results
     return answer

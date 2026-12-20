@@ -28,12 +28,16 @@ _INTERNAL_TYPES = {"CharacteristicValueActiveTransitionCount"}
 
 # Left out of listings only, still shown in the detail. homebridge-hue adds the first two:
 # Resource is the bridge's own path (/lights/1), BrightnessChange a relative dimmer that always
-# reads 0. StatusFault becomes the "fault" flag instead.
-_LIST_SKIP = {"Resource", "BrightnessChange", "StatusFault"}
+# reads 0. StatusFault and StatusActive become the "fault" flag instead.
+_LIST_SKIP = {"Resource", "BrightnessChange", "StatusFault", "StatusActive"}
 
-FAULT_NOTE = (
+_STATUS_FAULT_NOTE = (
     "The device reports a fault (StatusFault 1). For many plugins, Hue among them, that means "
     "it is unreachable, for example powered off at the wall. Its other values are the last "
+    "known ones and may be stale."
+)
+_STATUS_ACTIVE_NOTE = (
+    "The sensor reports it is not working (StatusActive false). Its other values are the last "
     "known ones and may be stale."
 )
 
@@ -192,11 +196,20 @@ class Accessory:
         return out
 
     @property
+    def fault_note(self) -> str:
+        """Why ``fault`` is true, "" when it is not. StatusFault 1 (general fault) wins over
+        StatusActive false (an optional sensor characteristic; a missing one is no fault). These
+        are the only fault signals the UI API passes on: when a device does not answer at all
+        (HomeKit's "No Response"), hap-client keeps the last values without saying so."""
+        if _int_or_none(self.value("StatusFault")) == 1:
+            return _STATUS_FAULT_NOTE
+        if _int_or_none(self.value("StatusActive")) == 0:
+            return _STATUS_ACTIVE_NOTE
+        return ""
+
+    @property
     def fault(self) -> bool:
-        """StatusFault 1 (general fault). It is the only fault signal the UI API passes on: when a
-        device does not answer at all (HomeKit's "No Response"), hap-client keeps the last values
-        without saying so."""
-        return _int_or_none(self.value("StatusFault")) == 1
+        return bool(self.fault_note)
 
     def writable(self) -> dict[str, dict]:
         """Every writable characteristic by type, plumbing included (the UI accepts it)."""
@@ -290,7 +303,7 @@ class Accessory:
             out["read_only"] = True
         if self.fault:
             out["fault"] = True
-            out["fault_note"] = FAULT_NOTE
+            out["fault_note"] = self.fault_note
         info = self.raw.get("accessoryInformation") or {}
         meta = {k: info.get(k) for k in ("Manufacturer", "Model") if info.get(k)}
         if meta:
