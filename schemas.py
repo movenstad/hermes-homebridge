@@ -71,7 +71,9 @@ HB_SET = {
         "Mute/VolumeSelector (TV speaker), LockTargetState 1 lock/0 unlock, TargetDoorState "
         "1 close/0 open. Call once per characteristic; for several changes at once (a room's "
         "lights) use hb_set_many. Unlocking, opening garage doors and disarming alarms are "
-        "blocked unless the user allowed them. Read-only accessories are always blocked."
+        "blocked unless the user allowed them. Read-only accessories are always blocked. "
+        "unconfirmed: true means Homebridge did not confirm the write: read the accessory "
+        "before sending it again."
     ),
     "parameters": {
         "type": "object",
@@ -104,7 +106,8 @@ HB_SET_MANY = {
         "this tool does not pick accessories by room. Characteristics and values are the same "
         "as for hb_set. If any name matches nothing or several accessories, nothing is written "
         "and the problems come back. Otherwise the changes run in order, each with its own "
-        "result: status done, failed, blocked (unlock/open/disarm not allowed, or read_only: "
+        "result: status done, failed, unconfirmed (Homebridge did not confirm the write; read "
+        "the accessory before sending it again), blocked (unlock/open/disarm not allowed, or read_only: "
         "true for an accessory the user made read-only), skipped_fault "
         "(the device reports a fault, so no write was sent) or not_started (time ran out; send "
         "those again). differs: true means the read-back does not show the requested value yet. "

@@ -27,6 +27,7 @@ guessed.
 | 0.8.0 | Accessory filter: `accessory_denylist`, `accessory_allowlist` and `read_only_accessories`, with name, id, `room:` and `type:` glob patterns. Hidden accessories are left out everywhere and refused by name or id; read-only ones are listed with `read_only: true` and every write is refused before the guard. Room patterns fail closed when the layout cannot be read. Only covered by the fake server so far |
 | 0.9.0 | TV inputs folded out of `hb_list_accessories` and `/homebridge` while their Television is listed, as in the UI. Still found by id and name; the Television detail lists them. Only covered by the fake server so far |
 | 0.10.0 | `fault: true` also from a sensor's `StatusActive` false, left out of listed values like `StatusFault`; `fault_note` names the signal; `hb_set_many` skips such sensors. Only covered by the fake server so far |
+| 0.10.1 | Connection hardening (#27): secrets only through Hermes' profile secret scope, no `os.environ` fallback; redirects and URLs with a login in them refused; answers capped at 8 MiB; answers of the wrong JSON shape are errors; a write is never resent after a 401; a malformed write answer is `unconfirmed`. README spells out what plain HTTP exposes. Only covered by the fake server so far |
 
 ## Next
 

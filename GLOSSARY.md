@@ -33,6 +33,10 @@ is no fault). The values are the last known ones and may be stale. HomeKit's
 **Write**: setting one characteristic on one accessory and reading it back, through `write()` in
 `write.py`. Every write goes through it.
 
+**Unconfirmed**: a write Homebridge took (it answered 2xx) without answering with the updated
+accessory, so the plugin cannot say whether the device changed. Not a success and not a
+failure. Never sent again on its own.
+
 **Change**: one characteristic and the value to set it to, on one named accessory. A write
 carries out one change.
 
@@ -62,4 +66,5 @@ on the same accessory and bridge) is not folded.
 **Read-only**: visible, but matched by `read_only_accessories`, so it is never written to.
 
 **Connection**: the client for the current settings, with its login token and TLS setup, from
-`connect()` in `client.py`. Shared by calls with the same settings.
+`connect()` in `client.py`. Shared by calls with the same settings. It refuses redirects and
+answers over 8 MiB.

@@ -23,7 +23,10 @@ def register(ctx):
     handlers = make_handlers(settings)
 
     def check() -> bool:
-        return is_configured(settings)
+        try:
+            return is_configured(settings)
+        except Exception:  # a check_fn must not raise; /homebridge shows the error itself
+            return False
 
     for schema, emoji in (
         (schemas.HB_LIST_ACCESSORIES, "🏠"),

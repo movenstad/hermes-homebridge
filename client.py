@@ -28,7 +28,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Optional
 
-from .settings import CONFIG_PATH, Settings
+from .settings import CONFIG_PATH, Settings, set_hint
 
 try:  # advances through system suspend, unlike time.monotonic on some platforms
     from hermes_time import deadline_clock as _clock
@@ -39,6 +39,9 @@ except Exception:  # pragma: no cover - outside Hermes (tests)
 DEFAULT_TIMEOUT = 25.0
 # Renew the token this many seconds before the server says it expires.
 _TOKEN_MARGIN = 120.0
+# The most the plugin reads of any answer, success or error. The accessory list is the largest:
+# about 2 KB of JSON per service, so 8 MiB holds thousands of services.
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 
 class HomebridgeError(Exception):
@@ -47,6 +50,18 @@ class HomebridgeError(Exception):
     def __init__(self, message: str, status: int = 0):
         super().__init__(message)
         self.status = status
+
+
+class UnconfirmedWrite(HomebridgeError):
+    """Homebridge took a write but its answer does not show the result."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib follows GET redirects to any host with the Authorization header still on, so
+    every redirect becomes an HTTPError instead. The UI API itself never redirects."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
 
 
 class HomebridgeClient:
@@ -63,6 +78,9 @@ class HomebridgeClient:
         self.password = password
         self.timeout = timeout
         self.ssl_context = ssl_context
+        self._opener = urllib.request.build_opener(
+            _NoRedirect, urllib.request.HTTPSHandler(context=ssl_context)
+        )
         self._token: Optional[str] = None
         self._token_deadline = 0.0
         self._lock = threading.Lock()
@@ -79,11 +97,11 @@ class HomebridgeClient:
             )
         else:
             data = self._login_password()
-        token = (data or {}).get("access_token")
+        token = data.get("access_token")
         if not token:
             raise HomebridgeError("Login answered without an access token.")
         try:
-            ttl = float((data or {}).get("expires_in") or 28800)
+            ttl = float(data.get("expires_in") or 28800)
         except (TypeError, ValueError):
             ttl = 28800.0
         self._token = token
@@ -93,7 +111,7 @@ class HomebridgeClient:
     def _login_noauth(self) -> Any:
         """UIs with authentication turned off hand out tokens without a password."""
         try:
-            return self._raw("POST", "/api/auth/noauth", {}, token=None)
+            return self._raw("POST", "/api/auth/noauth", {}, token=None, expect=dict)
         except HomebridgeError as exc:
             if exc.status in (401, 403):
                 raise HomebridgeError(
@@ -110,6 +128,7 @@ class HomebridgeClient:
                 "/api/auth/login",
                 {"username": self.username, "password": self.password},
                 token=None,
+                expect=dict,
             )
         except HomebridgeError as exc:
             if exc.status == 412:
@@ -135,7 +154,15 @@ class HomebridgeClient:
 
     # ------------------------------------------------------------- requests
 
-    def _raw(self, method: str, path: str, body: Any = None, token: Optional[str] = None) -> Any:
+    def _raw(
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        token: Optional[str] = None,
+        expect: Optional[type] = None,
+    ) -> Any:
+        """One request. ``expect`` (dict or list) is the JSON type a success must have."""
         url = self.base_url + path
         headers = {"Accept": "application/json"}
         data = None
@@ -145,12 +172,10 @@ class HomebridgeClient:
         if token:
             headers["Authorization"] = f"Bearer {token}"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        kwargs: dict[str, Any] = {"timeout": self.timeout}
-        if self.ssl_context is not None:
-            kwargs["context"] = self.ssl_context
         try:
-            with urllib.request.urlopen(req, **kwargs) as resp:
-                raw = resp.read()
+            with self._opener.open(req, timeout=self.timeout) as resp:
+                status = resp.status
+                raw = _read(resp, status)
         except urllib.error.HTTPError as exc:
             raise HomebridgeError(_error_message(exc), status=exc.code) from None
         except urllib.error.URLError as exc:
@@ -167,29 +192,48 @@ class HomebridgeClient:
             ) from None
         except (TimeoutError, OSError) as exc:
             raise HomebridgeError(f"Could not reach Homebridge at {self.base_url}: {exc}") from None
-        if not raw:
-            return None
         try:
-            return json.loads(raw.decode("utf-8"))
+            payload = json.loads(raw.decode("utf-8")) if raw else None
         except ValueError:
-            raise HomebridgeError(f"Homebridge sent a non-JSON answer to {method} {path}.") from None
+            raise HomebridgeError(
+                f"Homebridge sent a non-JSON answer to {method} {path}.", status=status
+            ) from None
+        if expect is not None and not isinstance(payload, expect):
+            want = "list" if expect is list else "object"
+            raise HomebridgeError(
+                f"Homebridge answered {method} {path} with {type(payload).__name__}, not the "
+                f"expected {want}.",
+                status=status,
+            )
+        return payload
 
-    def request(self, method: str, path: str, body: Any = None) -> Any:
-        """Authenticated request. Logs in again once if the token was rejected."""
+    def request(self, method: str, path: str, body: Any = None, expect: Optional[type] = None) -> Any:
+        """Authenticated request. A GET logs in again once if the token was rejected."""
         token = self._get_token()
         try:
-            return self._raw(method, path, body, token=token)
+            return self._raw(method, path, body, token=token, expect=expect)
         except HomebridgeError as exc:
             if exc.status != 401:
                 raise
+            if method != "GET":
+                # The UI's AuthGuard (accessories.controller.ts) answers 401 before the write
+                # runs. A write is still never sent twice; the next call logs in fresh.
+                with self._lock:
+                    if self._token == token:
+                        self._token = None
+                raise HomebridgeError(
+                    "Homebridge rejected the login token (HTTP 401), so the write was not sent. "
+                    "The plugin does not resend writes on its own. Send it again. The next call "
+                    "logs in fresh.",
+                    status=401,
+                ) from None
         token = self._get_token(force=True)
-        return self._raw(method, path, body, token=token)
+        return self._raw(method, path, body, token=token, expect=expect)
 
     # ------------------------------------------------------------------ API
 
     def list_services(self) -> list[dict]:
-        data = self.request("GET", "/api/accessories")
-        return data if isinstance(data, list) else []
+        return self.request("GET", "/api/accessories", expect=list)
 
     def get_layout(self) -> list[dict]:
         """Rooms as arranged on the UI's Accessories page, for the user we log in as.
@@ -197,18 +241,35 @@ class HomebridgeClient:
         The UI keeps one layout per UI user. A user who never arranged rooms gets a single
         empty default room.
         """
-        data = self.request("GET", "/api/accessories/layout")
-        return data if isinstance(data, list) else []
+        return self.request("GET", "/api/accessories/layout", expect=list)
 
     def get_service(self, unique_id: str) -> dict:
-        return self.request("GET", "/api/accessories/" + urllib.parse.quote(unique_id, safe=""))
+        path = "/api/accessories/" + urllib.parse.quote(unique_id, safe="")
+        return self.request("GET", path, expect=dict)
 
     def set_characteristic(self, unique_id: str, characteristic: str, value: Any) -> dict:
-        return self.request(
-            "PUT",
-            "/api/accessories/" + urllib.parse.quote(unique_id, safe=""),
-            {"characteristicType": characteristic, "value": value},
-        )
+        """The updated service, as setAccessoryCharacteristic returns it. Raises
+        UnconfirmedWrite when Homebridge took the write (2xx) but answered with something else."""
+        try:
+            data = self.request(
+                "PUT",
+                "/api/accessories/" + urllib.parse.quote(unique_id, safe=""),
+                {"characteristicType": characteristic, "value": value},
+            )
+        except HomebridgeError as exc:
+            if not 200 <= exc.status < 300:
+                raise
+            data = None
+        if (
+            not isinstance(data, dict)
+            or data.get("uniqueId") != unique_id
+            or not isinstance(data.get("serviceCharacteristics"), list)
+        ):
+            raise UnconfirmedWrite(
+                "Homebridge took the write but did not answer with the updated accessory, so it "
+                "did not confirm the result. Read the accessory before sending it again."
+            )
+        return data
 
 
 def normalize_url(url: str) -> str:
@@ -246,6 +307,14 @@ def connect(settings: Settings) -> HomebridgeClient:
     """A client for the current settings. Calls with the same settings share one client, so
     the login token is reused. Changed settings get a fresh client on the next call."""
     url, user, password = settings.url, settings.username, settings.password
+    # The whole URL, not urlsplit's netloc: a "/" or "#" in a password ends the netloc early.
+    # Never echo the URL, the part before the @ is a password.
+    if "@" in url:
+        raise HomebridgeError(
+            "The Homebridge URL has a user name or password in it. Put the login in "
+            "HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD in ~/.hermes/.env, and set the URL "
+            f"without it: {set_hint('url')} http://<host>:8581"
+        )
     verify, ca_file, timeout = settings.verify_ssl, settings.ca_file, settings.timeout
     key = hashlib.sha256(
         "\0".join((url, user, password, str(verify), ca_file, str(timeout))).encode()
@@ -292,12 +361,32 @@ def _tls_hint(reason: Any) -> str:
 _PLAIN_HTTP_ERRORS = ("wrong version number", "record layer failure")
 
 
+def _read(fp: Any, status: int) -> bytes:
+    """The body, at most MAX_RESPONSE_BYTES of it."""
+    raw = fp.read(MAX_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise HomebridgeError(
+            f"Homebridge sent an answer larger than {MAX_RESPONSE_BYTES:,} bytes, so the plugin "
+            "did not read it.",
+            status=status,
+        )
+    return raw
+
+
 def _error_message(exc: urllib.error.HTTPError) -> str:
+    if 300 <= exc.code < 400:
+        return (
+            f"Homebridge answered with a redirect (HTTP {exc.code}). The plugin does not follow "
+            "redirects, so the login token never goes to another address. Set the Homebridge "
+            f"UI's own address, with http or https: {set_hint('url')} <url>"
+        )
     detail = ""
     try:
-        payload = json.loads(exc.read().decode("utf-8"))
+        payload = json.loads(_read(exc, exc.code).decode("utf-8"))
         msg = payload.get("message")
         detail = "; ".join(msg) if isinstance(msg, list) else str(msg or "")
+    except HomebridgeError as too_big:
+        detail = str(too_big)
     except Exception:
         pass
     if exc.code == 401:

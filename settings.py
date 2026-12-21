@@ -20,10 +20,10 @@ def set_hint(key: str) -> str:
 
 
 def _get_secret(name: str) -> Optional[str]:
-    try:
-        from agent.secret_scope import get_secret
-    except Exception:  # outside Hermes (tests)
-        return os.environ.get(name)
+    # The active profile's scope only. No os.environ fallback: under a multiplexing gateway it
+    # could hand over another profile's credentials. Failures propagate and stop the call.
+    from agent.secret_scope import get_secret
+
     return get_secret(name)
 
 
@@ -100,7 +100,4 @@ class Settings:
 def is_configured(settings: Optional[Settings] = None) -> bool:
     """Credentials, or at least a URL: a UI without authentication needs no credentials."""
     settings = settings or Settings()
-    try:
-        return bool(settings.username and settings.password) or bool(settings.configured_url)
-    except Exception:
-        return False
+    return bool(settings.username and settings.password) or bool(settings.configured_url)
