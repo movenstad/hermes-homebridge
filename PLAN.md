@@ -61,10 +61,9 @@ Let a state change (motion, door opened, leak) wake the agent instead of polling
 
 ## Smaller items
 
-- Going public (#30): the repository keeps its history. The early history holds a LAN IP, a
-  bridge name and room names from a real install. The owner accepted them after a review that
-  found no credentials. A rewrite would not remove them from GitHub, which keeps pull-request
-  refs and edit history. The owner changes the visibility.
+- Going public (#30): the repository keeps its history. A review found no credentials, and the
+  owner accepted what is left in the early history. A rewrite would not remove it from GitHub,
+  which keeps pull-request refs and edit history. The owner changes the visibility.
 
 ## Out of scope
 
