@@ -16,7 +16,7 @@ A Hermes Agent plugin that reads and controls Homebridge accessories through the
 | `accessory.py` | `Accessory`: one service from the API, its values, names, fault, list and detail forms |
 | `accessory_filter.py` | `AccessoryFilter`: the deny, allow and read-only patterns; no I/O |
 | `home.py` | `Home`: one call's accessories and rooms, with the filter applied; `find` one by name, `select` by room or query |
-| `write.py` | `write()`: the only PUT, with name matching, coercion, the guard and the read-back |
+| `write.py` | `write()`: the only PUT, with name matching, coercion, checks against the characteristic's limits, the guard and the read-back; `describe()`, the fields every change result shares |
 | `batch.py` | `write_batch()`: several changes in one call, names resolved first, one `write()` each |
 | `tools.py` | Tool handlers and `/homebridge`, one error path for all of them |
 | `schemas.py` | Tool schemas, the text the model sees |

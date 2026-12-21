@@ -83,6 +83,13 @@ allow the rest:
 hermes config set plugins.entries.hermes-homebridge.settings.allow_unsecure_actions true
 ```
 
+Before anything is sent, every value is checked against what the accessory reports for that
+characteristic: its format and, when given, min, max, step and valid values. A value that does
+not fit is refused with an error saying what does. That includes fractions for whole-number
+characteristics (`0.9` for a lock) and text with a number in front (`0abc`), which the
+Homebridge UI would read as `0`, an unlock. These are refused even with
+`allow_unsecure_actions` on.
+
 ## Limiting what Hermes can see and change
 
 Three optional lists choose which accessories Hermes can reach. All are empty by default, and

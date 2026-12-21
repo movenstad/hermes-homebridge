@@ -91,7 +91,8 @@ HB_SET = {
             },
             "value": {
                 "type": ["boolean", "number", "string"],
-                "description": "New value. Booleans for On, numbers for levels and states.",
+                "description": "New value. Booleans for On, numbers for levels and states. Must fit the "
+                               "characteristic's format, min, max, step and valid values.",
             },
         },
         "required": ["accessory", "characteristic", "value"],

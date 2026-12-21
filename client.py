@@ -31,9 +31,9 @@ from typing import Any, Optional
 from .settings import CONFIG_PATH, Settings, set_hint
 
 try:  # advances through system suspend, unlike time.monotonic on some platforms
-    from hermes_time import deadline_clock as _clock
+    from hermes_time import deadline_clock as clock
 except Exception:  # pragma: no cover - outside Hermes (tests)
-    _clock = time.monotonic
+    clock = time.monotonic
 
 
 DEFAULT_TIMEOUT = 25.0
@@ -105,7 +105,7 @@ class HomebridgeClient:
         except (TypeError, ValueError):
             ttl = 28800.0
         self._token = token
-        self._token_deadline = _clock() + max(60.0, ttl - _TOKEN_MARGIN)
+        self._token_deadline = clock() + max(60.0, ttl - _TOKEN_MARGIN)
         return token
 
     def _login_noauth(self) -> Any:
@@ -148,7 +148,7 @@ class HomebridgeClient:
 
     def _get_token(self, force: bool = False) -> str:
         with self._lock:
-            if force or not self._token or _clock() >= self._token_deadline:
+            if force or not self._token or clock() >= self._token_deadline:
                 return self._login()
             return self._token
 
@@ -264,6 +264,10 @@ class HomebridgeClient:
             not isinstance(data, dict)
             or data.get("uniqueId") != unique_id
             or not isinstance(data.get("serviceCharacteristics"), list)
+            or not any(
+                isinstance(c, dict) and c.get("type") == characteristic
+                for c in data["serviceCharacteristics"]
+            )
         ):
             raise UnconfirmedWrite(
                 "Homebridge took the write but did not answer with the updated accessory, so it "

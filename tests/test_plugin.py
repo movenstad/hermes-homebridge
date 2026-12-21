@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 import ssl
@@ -83,7 +84,7 @@ def call(ctx, name, **args):
     handler, _ = ctx.tools[name]
     out = handler(args)
     assert isinstance(out, str)
-    return json.loads(out)
+    return json.loads(out, parse_constant=lambda c: pytest.fail(f"{c} is not valid JSON"))
 
 
 def test_register_exposes_tools_command_skill(hb):
@@ -149,9 +150,11 @@ def test_unknown_characteristic_lists_writable(hb):
 
 
 def test_api_validation_error_is_reported(hb):
-    _, ctx = hb
-    out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="Brightness", value=150)
-    assert "between 0 and 100" in out["error"]
+    fake, ctx = hb
+    uid = _svc(fake, "Living Room Lamp")["uniqueId"]
+    fake.answers[("PUT", f"/api/accessories/{uid}")] = (400, {"message": "Device said no"}, {})
+    out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="Brightness", value=50)
+    assert out["error"] == "Homebridge answered HTTP 400: Device said no"
 
 
 def test_unlock_blocked_lock_allowed(hb):
@@ -564,10 +567,119 @@ def test_accessory_reads_values_the_same_way_everywhere():
 
 def test_lowercase_unlock_is_refused(hb):
     fake, ctx = hb
-    for name, value in (("locktargetstate", 0), ("LOCKTARGETSTATE", "0"), ("LockTargetState", False)):
+    for name, value in (("locktargetstate", 0), ("LOCKTARGETSTATE", "0"), ("lockTargetState", " 0.0 ")):
         out = call(ctx, "hb_set", accessory="Front Door", characteristic=name, value=value)
         assert out.get("blocked") is True, (name, value)
+    for name in ("locktargetstate", "LockTargetState"):  # a bool is no lock state: refused as invalid
+        out = call(ctx, "hb_set", accessory="Front Door", characteristic=name, value=False)
+        assert "must be a number" in out["error"] and "success" not in out
     assert not any(m == "PUT" for m, _ in fake.requests)
+
+
+def test_fake_parses_like_the_ui():
+    """The UI reads a leading number (Number.parseInt), so "0abc" unlocks. The plugin must
+    refuse such values itself, see test_malformed_guarded_values_are_never_sent."""
+    fake_mod = sys.modules["fake_homebridge"]
+    assert fake_mod.parse_int("0abc") == 0 and fake_mod.parse_int(" 1.9") == 1
+    assert fake_mod.parse_int(0.9) == 0 and fake_mod.parse_int(1e21) == 1
+    assert fake_mod.parse_int(True) != fake_mod.parse_int(True)  # NaN
+    assert fake_mod.parse_float("21.5°") == 21.5 and fake_mod.parse_float("x") != fake_mod.parse_float("x")
+
+
+@pytest.mark.parametrize("value", [
+    "0abc", "0x1", "0.9", 0.9, -0.5, "1_0", "１", "nan", "inf", "-inf", "1e999",
+    float("nan"), float("inf"), True, None, "", "unlock", [0], {"value": 0}, 2, -1,
+])
+@pytest.mark.parametrize("allow", [False, True])
+def test_malformed_guarded_values_are_never_sent(hb, value, allow):
+    """Refused as invalid before any PUT, with unlocking allowed or not, so the guard never
+    depends on how Homebridge would parse them ("0abc" is 0 to the UI)."""
+    fake, ctx = hb
+    ctx.config["allow_unsecure_actions"] = allow
+    out = call(ctx, "hb_set", accessory="Front Door", characteristic="locktargetstate", value=value)
+    assert "success" not in out and "blocked" not in out
+    assert out["characteristic"] == "LockTargetState" and "Not sent" in out["error"]
+    assert puts(fake) == []
+    assert _svc(fake, "Front Door")["values"]["LockTargetState"] == 1
+
+
+@pytest.mark.parametrize("allow", [False, True])
+def test_guard_fails_closed_on_formats_it_does_not_check(hb, allow):
+    fake, ctx = hb
+    ctx.config["allow_unsecure_actions"] = allow
+    lock = next(c for c in _svc(fake, "Front Door")["serviceCharacteristics"] if c["type"] == "LockTargetState")
+    lock["format"] = "data"  # a plugin bug: now the plugin cannot tell what "0abc" means
+    for value in ("0abc", 0.5, True, "nan"):
+        out = call(ctx, "hb_set", accessory="Front Door", characteristic="LockTargetState", value=value)
+        assert "whole number" in out["error"] and "success" not in out, value
+    assert puts(fake) == []
+    out = call(ctx, "hb_set", accessory="Front Door", characteristic="LockTargetState", value="0")
+    assert out.get("blocked") is (None if allow else True)
+    out = call(ctx, "hb_set", accessory="Front Door", characteristic="LockTargetState", value="1")
+    assert out["success"] and out["requested"] == 1
+
+
+@pytest.mark.parametrize("accessory, characteristic, value, error", [
+    ("Living Room Lamp", "Brightness", 40.5, "whole number"),
+    ("Living Room Lamp", "Brightness", "40.5", "whole number"),
+    ("Living Room Lamp", "Brightness", -1, "between 0 and 100"),
+    ("Living Room Lamp", "Brightness", 101, "between 0 and 100"),
+    ("Living Room Lamp", "Brightness", True, "must be a number"),
+    ("Living Room Lamp", "Brightness", "bright", "must be a number"),
+    ("Living Room Lamp", "On", 2, "true or false"),
+    ("Living Room Lamp", "On", "maybe", "true or false"),
+    ("Living Room Lamp", "On", [True], "true or false"),
+    ("Hallway Thermostat", "TargetTemperature", 21.3, "steps of 0.5 from 10"),
+    ("Hallway Thermostat", "TargetTemperature", 9.5, "between 10 and 38"),
+    ("Hallway Thermostat", "TargetTemperature", float("inf"), "must be a number"),
+    ("Hallway Thermostat", "TargetTemperature", "NaN", "must be a number"),
+    ("Hallway Thermostat", "ConfiguredName", 21, "must be a string"),
+    ("Den TV", "RemoteKey", 17, "between 0 and 16"),
+    ("Den TV", "ActiveIdentifier", 1.5, "whole number"),
+    ("Den TV Speaker", "VolumeSelector", 2, "between 0 and 1"),
+])
+def test_invalid_values_are_refused_before_any_put(server, accessory, characteristic, value, error):
+    fake, ctx = server(tv=True)
+    out = call(ctx, "hb_set", accessory=accessory, characteristic=characteristic, value=value)
+    assert error in out["error"] and "success" not in out, out
+    assert out["accessory"] == accessory and puts(fake) == []
+    out = call(ctx, "hb_set_many", changes=[change(accessory, characteristic, value)])
+    assert out["summary"] == {"failed": 1} and error in out["results"][0]["error"]
+    assert out["results"][0]["requested"] in (value, repr(value))  # as given, NaN as text
+    assert puts(fake) == []
+
+
+def test_valid_values_and_one_sided_limits(hb):
+    fake, ctx = hb
+    lamp = next(c for c in _svc(fake, "Living Room Lamp")["serviceCharacteristics"] if c["type"] == "Brightness")
+    lamp["validValues"] = [0, 50, 100]
+    out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="Brightness", value=40)
+    assert "one of [0, 50, 100]" in out["error"] and puts(fake) == []
+    assert call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="Brightness", value=50)["success"]
+    del lamp["validValues"], lamp["maxValue"]
+    out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="Brightness", value=-1)
+    assert "must be at least 0" in out["error"] and len(puts(fake)) == 1
+
+
+@pytest.mark.parametrize("accessory, characteristic, value, sent", [
+    ("Living Room Lamp", "Brightness", 0, 0),
+    ("Living Room Lamp", "Brightness", "100", 100),
+    ("Living Room Lamp", "Brightness", 75.0, 75),
+    ("Living Room Lamp", "Brightness", " 1e1 ", 10),
+    ("Living Room Lamp", "On", 1, True),
+    ("Living Room Lamp", "On", "off", False),
+    ("Hallway Thermostat", "TargetTemperature", 10, 10),
+    ("Hallway Thermostat", "TargetTemperature", "38", 38),
+    ("Hallway Thermostat", "TargetTemperature", "21.5", 21.5),
+    ("Hallway Thermostat", "ConfiguredName", "21.5", "21.5"),
+    ("Den TV", "RemoteKey", "16", 16),
+    ("Den TV Speaker", "VolumeSelector", 0, 0),
+])
+def test_valid_and_boundary_values_are_sent(server, accessory, characteristic, value, sent):
+    fake, ctx = server(tv=True)
+    out = call(ctx, "hb_set", accessory=accessory, characteristic=characteristic, value=value)
+    assert out["success"] and out["requested"] == sent and type(out["requested"]) is type(sent)
+    assert len(puts(fake)) == 1
 
 
 def test_string_characteristic_keeps_string(hb):
@@ -764,6 +876,7 @@ def test_set_many_flags_a_read_back_that_differs(server):
 def test_set_many_stops_starting_writes_near_the_time_limit(hb, monkeypatch):
     fake, ctx = hb
     batch = sys.modules["hermes_homebridge.batch"]
+    assert batch._now is sys.modules["hermes_homebridge.client"].clock  # the token's clock
     ticks = iter([0, 0, batch.TIME_BUDGET_SECONDS + 1, batch.TIME_BUDGET_SECONDS + 2])
     monkeypatch.setattr(batch, "_now", lambda: next(ticks))
     out = call(ctx, "hb_set_many", changes=[
@@ -1235,10 +1348,15 @@ def test_layout_of_any_wrong_shape_fails_closed_for_layout_patterns(server, payl
     assert "could not be read" in out["error"] and puts(fake) == []
 
 
-@pytest.mark.parametrize("answer", [None, [1], {"message": "ok"}])
+@pytest.mark.parametrize("answer", [
+    None, [1], {"message": "ok"},
+    lambda s: {**s, "uniqueId": "other"},
+    lambda s: {**s, "serviceCharacteristics": {}},
+    lambda s: {**s, "serviceCharacteristics": [c for c in s["serviceCharacteristics"] if c["type"] != "On"]},
+])
 def test_malformed_put_answer_is_unconfirmed(server, answer):
     fake, ctx = server()
-    fake.after_put = lambda s: (200, answer)
+    fake.after_put = lambda s: (200, answer(copy.deepcopy(s)) if callable(answer) else answer)
     out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
     assert out["unconfirmed"] is True and "success" not in out and "error" not in out
     assert "did not confirm" in out["note"] and out["requested"] is True
