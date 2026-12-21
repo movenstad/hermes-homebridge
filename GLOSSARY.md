@@ -54,7 +54,8 @@ applies it, and `write()` refuses what it makes read-only. The `AccessoryFilter`
 `accessory_filter.py`.
 
 **Hidden**: excluded by the accessory filter's deny or allow list. A hidden accessory is left
-out of every listing and refused by every tool.
+out of every listing and refused by every tool. Not secret: a refusal names it and the
+pattern, and listings count hidden accessories.
 _Avoid_ for the UI's own hidden services (Protocol Information and the like): those are left
 out, not hidden. Avoid it for folded TV inputs too.
 

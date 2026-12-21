@@ -90,8 +90,8 @@ then nothing changes.
 
 | Setting | Effect |
 |---|---|
-| `accessory_denylist` | Hermes never sees these. They are left out of every listing, and every tool refuses them before any request reaches the accessory. |
-| `accessory_allowlist` | When set, Hermes sees only these. An accessory added to Homebridge later stays out until you allow it. |
+| `accessory_denylist` | Hidden from Hermes. They are left out of every listing, and every tool refuses them before any request reaches the accessory. |
+| `accessory_allowlist` | When set, Hermes lists and reaches only these. An accessory added to Homebridge later stays out until you allow it. |
 | `read_only_accessories` | Hermes lists and reads these but never writes to them. A single `*` makes the whole plugin read-only. |
 
 The deny list always wins over the allow list. The read-only list applies to what is left, and
@@ -131,7 +131,11 @@ plugins:
 ```
 
 The lists also appear in the Hermes Desktop plugin settings, as JSON boxes. Changes apply on
-the next tool call, without a gateway restart. `/homebridge` follows the same lists and marks
+the next tool call, without a gateway restart. A list that is not set, or set to an empty list
+or empty text, filters nothing. Anything else must be valid: an empty entry (a doubled or
+trailing comma), an entry that is not text, a `room:` or `type:` with nothing after it, or a
+value that is not a list or text stops every call with an error that names the setting. A
+broken allow list never turns into "allow everything". `/homebridge` follows the same lists and marks
 read-only accessories with `[read-only]`.
 
 Things to know:
@@ -144,12 +148,18 @@ Things to know:
   way. Inputs are often named after the port (`HDMI 1`). Once the Television is hidden, its
   inputs show in `hb_list_accessories` as their own rows, so check the list and add
   `type:Input Source` if you want them gone too.
-- With a `room:` pattern set, the plugin needs the room layout on every call. If it cannot read
-  the layout, the call fails instead of risking showing something you denied by room. Without
-  rooms set up, `room:` patterns match nothing.
-- A name set in the Homebridge UI is only known while the layout can be read. If it cannot, a
-  pattern on that name alone matches nothing for that call. The accessory's own name, its Apple
-  Home name, its id and `type:` patterns do not depend on the layout.
+- With a `room:` pattern or a name pattern in any of the lists, the plugin needs the Homebridge
+  UI layout on every call, because a name pattern can match a name set in the UI. If it cannot
+  read the layout, or the answer is not a list, the call fails instead of risking showing or
+  changing something you hid or made read-only. Patterns that do not need the layout are
+  `type:` patterns, accessory ids and a single `*`. With only those, a missing layout just
+  means no rooms in the answers. Without rooms set up, `room:` patterns match nothing.
+- Hidden does not mean secret. Hermes cannot list, read or change a hidden accessory, but
+  some facts about it still reach the agent. When the agent asks for a hidden accessory by
+  name or id, the refusal names the accessory, the pattern that hides it and the setting.
+  Listings say how many accessories are hidden (`hidden_by_filter`), and the room list still
+  shows every room, including rooms whose accessories are all hidden. This is on purpose, so
+  the agent can tell you why something is missing instead of looking for it.
 - These lists guard this plugin's tools only. They do not limit the Homebridge UI user Hermes
   logs in as, and anything else with that user's password can still reach every accessory.
   Homebridge UI 5.29 has no per-accessory permissions for a UI user (a user is admin or not),
@@ -219,11 +229,18 @@ false (the sensor reports it is not working) turn into a `fault: true` flag
 | `url` | empty | Homebridge UI address. Empty falls back to `HOMEBRIDGE_URL`, then `http://homebridge.local:8581`. |
 | `allow_unsecure_actions` | `false` | Allow unlock, open and disarm. |
 | `verify_ssl` | `true` | Check the certificate of an `https://` URL. |
+
 | `ca_file` | empty | PEM certificate to trust for an `https://` URL, such as the UI's self-signed one. |
 | `timeout_seconds` | `25` | Per-request timeout. Listing can be slow with many child bridges. |
-| `accessory_denylist` | empty | Patterns for accessories Hermes never sees. See Limiting what Hermes can see and change. |
+| `accessory_denylist` | empty | Patterns for accessories hidden from Hermes. See Limiting what Hermes can see and change. |
 | `accessory_allowlist` | empty | When set, Hermes sees only accessories matching these patterns. |
 | `read_only_accessories` | empty | Patterns for accessories Hermes can read but never change. `*` makes everything read-only. |
+
+`allow_unsecure_actions` and `verify_ssl` take `true` or `false` (`yes`/`no` and `on`/`off`
+work too). Any other value, or a setting Hermes cannot read, stops the call with an error
+instead of falling back to a default, so a typo never turns on unlocking or turns off
+certificate checks. The same goes for the three lists, see Limiting what Hermes can see and
+change.
 
 ## Connection safety
 

@@ -822,8 +822,6 @@ def test_patterns_match_the_whole_name_and_both_type_spellings(hb):
     for spelling in ("type:Lock Mechanism", "type:LockMechanism", "type:lock*"):
         ctx.config["accessory_denylist"] = [spelling]
         assert "Front Door" not in names(call(ctx, "hb_list_accessories")), spelling
-    ctx.config["accessory_denylist"] = ["type:"]  # empty glob: ignored
-    assert call(ctx, "hb_list_accessories")["count"] == 5
 
 
 def test_deny_by_id_and_other_names(hb):
@@ -845,7 +843,7 @@ def test_name_pattern_matches_the_ui_name(hb):
 
 def test_comma_separated_string_works_like_a_list(hb):
     _, ctx = hb
-    ctx.config["accessory_denylist"] = " front door, kitchen lamp ,,"  # from hermes config set
+    ctx.config["accessory_denylist"] = " front door, kitchen lamp "  # from hermes config set
     out = call(ctx, "hb_list_accessories")
     assert out["hidden_by_filter"] == 2 and "Kitchen Lamp" not in names(out)
 
@@ -923,10 +921,10 @@ def test_room_pattern_fails_closed_without_the_layout(hb):
     for out in (call(ctx, "hb_list_accessories"),
                 call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False),
                 call(ctx, "hb_set_many", changes=[change("Living Room Lamp", "On", True)])):
-        assert "room layout could not be read" in out["error"] and "accessories" not in out
-    assert "room layout could not be read" in ctx.commands["homebridge"]("")
+        assert "layout could not be read" in out["error"] and "accessories" not in out
+    assert "layout could not be read" in ctx.commands["homebridge"]("")
     assert puts(fake) == []
-    # other patterns do not need the layout: losing it only loses rooms, as before
+    # type: patterns do not need the layout: losing it only loses rooms, as before
     ctx.config["accessory_denylist"] = ["type:Lock*"]
     out = call(ctx, "hb_list_accessories")
     assert out["count"] == 4 and "rooms" not in out
@@ -1228,6 +1226,15 @@ def test_layout_of_the_wrong_shape_fails_closed_for_room_patterns(server):
     assert out["count"] == 5 and "rooms" not in out
 
 
+@pytest.mark.parametrize("payload", [None, {"rooms": []}, "Lounge", 5])
+@pytest.mark.parametrize("pattern", ["room:Lounge", "reading lamp"])
+def test_layout_of_any_wrong_shape_fails_closed_for_layout_patterns(server, payload, pattern):
+    fake, ctx = server(config={"read_only_accessories": [pattern]})
+    fake.answers[("GET", "/api/accessories/layout")] = (200, payload, {})
+    out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
+    assert "could not be read" in out["error"] and puts(fake) == []
+
+
 @pytest.mark.parametrize("answer", [None, [1], {"message": "ok"}])
 def test_malformed_put_answer_is_unconfirmed(server, answer):
     fake, ctx = server()
@@ -1290,3 +1297,147 @@ def test_url_normalisation():
     from hermes_homebridge.client import normalize_url
     assert normalize_url("http://homebridge.local:8581/login") == "http://homebridge.local:8581"
     assert normalize_url("192.168.1.50:8581/") == "http://192.168.1.50:8581"
+
+
+# ------------------------------------------------------------------ settings fail closed (#28)
+
+
+@pytest.mark.parametrize("value, allowed", [
+    (True, True), (False, False), ("true", True), (" Yes ", True), ("on", True), ("1", True),
+    ("false", False), ("no", False), ("OFF", False), ("0", False), (None, False), ("", False),
+])
+def test_allow_unsecure_accepts_booleans_and_documented_strings(hb, value, allowed):
+    fake, ctx = hb
+    ctx.config["allow_unsecure_actions"] = value
+    out = call(ctx, "hb_set", accessory="Front Door", characteristic="LockTargetState", value=0)
+    assert bool(out.get("success")) is allowed and bool(out.get("blocked")) is not allowed
+
+
+@pytest.mark.parametrize("value", ["ture", "enabled", 1, 0, 2.5, [True], {"on": True}])
+def test_invalid_allow_unsecure_is_an_error_and_writes_nothing(hb, value):
+    fake, ctx = hb
+    ctx.config["allow_unsecure_actions"] = value
+    for out in (call(ctx, "hb_set", accessory="Front Door", characteristic="LockTargetState", value=0),
+                call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=True),
+                call(ctx, "hb_set_many", changes=[change("Front Door", "LockTargetState", 0)])):
+        assert "allow_unsecure_actions" in out["error"] and "true or false" in out["error"]
+    assert puts(fake) == []
+
+
+@pytest.mark.parametrize("value", ["flase", "disabled", 0, 1, [], {"x": 1}])
+def test_invalid_verify_ssl_is_an_error_before_any_request(server, value):
+    fake, ctx = server(tls=True, config={"verify_ssl": value})
+    out = call(ctx, "hb_list_accessories")
+    assert "verify_ssl" in out["error"] and "true or false" in out["error"]
+    assert "verify_ssl" in ctx.commands["homebridge"]("")
+    assert fake.requests == [] and fake.logins == 0
+
+
+@pytest.mark.parametrize("key", ["accessory_denylist", "accessory_allowlist", "read_only_accessories"])
+@pytest.mark.parametrize("value", [
+    5, True, {"front door": True}, ["front door", ""], ["front door", 5], [None],
+    "front door,,kitchen lamp", "front door,", " , ", ["room:"], ["type: "], "Room:  ,front door",
+])
+def test_invalid_filter_lists_are_errors_naming_the_setting(hb, key, value):
+    fake, ctx = hb
+    ctx.config[key] = value
+    for out in (call(ctx, "hb_list_accessories"),
+                call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=True),
+                call(ctx, "hb_set_many", changes=[change("Kitchen Lamp", "On", True)])):
+        assert f"plugins.entries.hermes-homebridge.settings.{key}" in out["error"], out
+        assert "accessories" not in out
+    assert key in ctx.commands["homebridge"]("")
+    assert puts(fake) == [] and not any(p == "/api/accessories" for _, p in fake.requests)
+
+
+@pytest.mark.parametrize("value", [None, [], "", "  "])
+def test_unset_or_empty_filter_lists_filter_nothing(hb, value):
+    _, ctx = hb
+    for key in ("accessory_denylist", "accessory_allowlist", "read_only_accessories"):
+        ctx.config[key] = value
+    out = call(ctx, "hb_list_accessories")
+    assert out["count"] == 5 and "hidden_by_filter" not in out
+    assert call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=True)["success"]
+
+
+class BrokenCtx(FakeCtx):
+    def __init__(self, config, broken):
+        super().__init__(config)
+        self.broken = broken
+
+    def get_config(self, key, default=None):
+        if key in self.broken:
+            raise RuntimeError("config.yaml could not be parsed")
+        return super().get_config(key, default)
+
+
+@pytest.mark.parametrize("key", [
+    "url", "allow_unsecure_actions", "verify_ssl", "ca_file",
+    "accessory_denylist", "accessory_allowlist", "read_only_accessories",
+])
+def test_a_setting_that_cannot_be_read_stops_the_call(server, key):
+    fake, _ = server()
+    ctx = BrokenCtx({"url": fake.url}, {key})
+    plugin.register(ctx)
+    out = call(ctx, "hb_set", accessory="Front Door", characteristic="LockTargetState", value=0)
+    assert f"settings.{key}" in out["error"] and "could not be parsed" in out["error"]
+    if key != "allow_unsecure_actions":  # only writes depend on it
+        assert f"settings.{key}" in call(ctx, "hb_list_accessories")["error"]
+        assert key in ctx.commands["homebridge"]("")
+    assert puts(fake) == []
+
+
+def test_ui_name_deny_fails_closed_without_the_layout(hb):
+    fake, ctx = hb
+    fake.layouts[USERNAME] = [{"name": "Default Room", "isDefault": True, "services": [
+        layout_entry(_svc(fake, "Living Room Lamp"), customName="Reading Lamp"),
+    ]}]
+    ctx.config["accessory_denylist"] = ["reading*"]
+    fake.layout_broken = True
+    for out in (call(ctx, "hb_list_accessories"),
+                call(ctx, "hb_get_accessory", accessory="Living Room Lamp"),
+                call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True),
+                call(ctx, "hb_set_many", changes=[change("Living Room Lamp", "On", True)])):
+        assert "layout could not be read" in out["error"] and "accessories" not in out
+    assert "layout could not be read" in ctx.commands["homebridge"]("")
+    assert puts(fake) == []
+
+
+def test_ui_name_read_only_fails_closed_without_the_layout(hb):
+    fake, ctx = hb
+    fake.layouts[USERNAME] = [{"name": "Default Room", "isDefault": True, "services": [
+        layout_entry(_svc(fake, "Living Room Lamp"), customName="Reading Lamp"),
+    ]}]
+    ctx.config["read_only_accessories"] = ["reading lamp"]
+    assert call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)["read_only"] is True
+    fake.layout_broken = True
+    out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
+    assert "layout could not be read" in out["error"] and "name" in out["error"]
+    assert puts(fake) == []
+
+
+@pytest.mark.parametrize("config", [
+    {}, {"accessory_denylist": ["type:Lock*"]}, {"read_only_accessories": "*"},
+    {"accessory_allowlist": ["0" * 64, "type:Light*"]},
+])
+def test_filters_without_layout_patterns_keep_rooms_optional(hb, config):
+    fake, ctx = hb
+    set_rooms(fake)
+    fake.layout_broken = True
+    ctx.config.update(config)
+    out = call(ctx, "hb_list_accessories")
+    assert "error" not in out and "rooms" not in out
+    if "read_only_accessories" not in config:
+        assert call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=True)["success"]
+
+
+DOCS = [ROOT / "README.md", ROOT / "plugin.yaml", ROOT / "schemas.py", ROOT / "skills" / "homebridge" / "SKILL.md"]
+
+
+def test_docs_do_not_promise_hidden_accessories_leave_no_trace():
+    """Refusals name the hidden accessory and the pattern, and listings count hidden ones and
+    show every room. "Never sees" would overstate that."""
+    for path in DOCS:
+        assert "never sees" not in path.read_text().lower(), path
+    readme = ROOT / "README.md"
+    assert "Hidden does not mean secret" in readme.read_text()
