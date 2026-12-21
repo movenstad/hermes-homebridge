@@ -75,7 +75,7 @@ through). If a value looks wrong or a change did not take, say that and suggest 
 
 Use `hb_get_accessory` before writing something unusual, to read min, max, step and valid values.
 A value outside them, a fraction for a whole-number characteristic, or the wrong type (a number
-for a name, `2` for On) is refused before anything is sent. The error says what fits; fix the
+for a name, `2` for On) is refused before anything is sent. The error says what fits. Fix the
 value rather than retrying it.
 Values in `hb_list_accessories` are cached by the Homebridge UI; `hb_get_accessory` asks
 Homebridge again, which is only as fresh as the device plugin behind it.

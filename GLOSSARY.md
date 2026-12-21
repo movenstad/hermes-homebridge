@@ -32,7 +32,7 @@ is no fault). The values are the last known ones and may be stale. HomeKit's
 
 **Write**: setting one characteristic on one accessory and reading it back, through `write()` in
 `write.py`. Every write goes through it. The value is checked against the characteristic's
-format and limits first; a value that does not fit is never sent.
+format and limits first. A value that does not fit is never sent.
 
 **Unconfirmed**: a write Homebridge took (it answered 2xx) without answering with the updated
 accessory, so the plugin cannot say whether the device changed. Not a success and not a

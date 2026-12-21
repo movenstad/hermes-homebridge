@@ -84,7 +84,7 @@ def call(ctx, name, **args):
     handler, _ = ctx.tools[name]
     out = handler(args)
     assert isinstance(out, str)
-    return json.loads(out)
+    return json.loads(out, parse_constant=lambda c: pytest.fail(f"{c} is not valid JSON"))
 
 
 def test_register_exposes_tools_command_skill(hb):
@@ -603,12 +603,18 @@ def test_malformed_guarded_values_are_never_sent(hb, value, allow):
     assert _svc(fake, "Front Door")["values"]["LockTargetState"] == 1
 
 
-def test_guard_fails_closed_on_formats_it_does_not_check(hb):
+@pytest.mark.parametrize("allow", [False, True])
+def test_guard_fails_closed_on_formats_it_does_not_check(hb, allow):
     fake, ctx = hb
+    ctx.config["allow_unsecure_actions"] = allow
     lock = next(c for c in _svc(fake, "Front Door")["serviceCharacteristics"] if c["type"] == "LockTargetState")
     lock["format"] = "data"  # a plugin bug: now the plugin cannot tell what "0abc" means
-    out = call(ctx, "hb_set", accessory="Front Door", characteristic="LockTargetState", value="0abc")
-    assert out["blocked"] is True and puts(fake) == []
+    for value in ("0abc", 0.5, True, "nan"):
+        out = call(ctx, "hb_set", accessory="Front Door", characteristic="LockTargetState", value=value)
+        assert "whole number" in out["error"] and "success" not in out, value
+    assert puts(fake) == []
+    out = call(ctx, "hb_set", accessory="Front Door", characteristic="LockTargetState", value="0")
+    assert out.get("blocked") is (None if allow else True)
     out = call(ctx, "hb_set", accessory="Front Door", characteristic="LockTargetState", value="1")
     assert out["success"] and out["requested"] == 1
 
@@ -639,7 +645,7 @@ def test_invalid_values_are_refused_before_any_put(server, accessory, characteri
     assert out["accessory"] == accessory and puts(fake) == []
     out = call(ctx, "hb_set_many", changes=[change(accessory, characteristic, value)])
     assert out["summary"] == {"failed": 1} and error in out["results"][0]["error"]
-    assert out["results"][0]["requested"] == value or value != value  # as given; NaN != NaN
+    assert out["results"][0]["requested"] in (value, repr(value))  # as given, NaN as text
     assert puts(fake) == []
 
 

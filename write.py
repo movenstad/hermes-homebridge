@@ -83,6 +83,13 @@ def checked(value: Any, char: dict) -> Any:
             raise ValueError("must be a string")
         return value
     if fmt not in _INT_FORMATS and fmt != "float":
+        # a guarded characteristic with a format HAP never gives it: only a plain whole number
+        # goes through, even with unlocking allowed, since Homebridge might parse anything else
+        if char.get("type") in _UNSECURE_WRITES and (
+            isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or value != int(value)
+        ):
+            raise ValueError("must be a whole number")
         return value
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise ValueError("must be a number")
@@ -103,7 +110,9 @@ def checked(value: Any, char: dict) -> Any:
     if isinstance(valid, list) and valid and value not in valid:
         raise ValueError(f"must be one of {valid}")
     if step and step > 0:
-        # HAP-NodeJS counts steps from minValue (Characteristic.validateUserInput)
+        # Refused by choice: HAP-NodeJS does not check minStep on client writes
+        # (validateClientSuppliedValue), it only rounds plugin-side values onto this grid,
+        # counted from minValue (validateUserInput).
         steps = (value - (lo or 0)) / step
         if abs(steps - round(steps)) > 1e-6:
             raise ValueError(f"must be in steps of {step} from {lo or 0}")
@@ -142,7 +151,8 @@ def describe(acc: Accessory, characteristic: str, value: Any) -> dict:
         try:
             value = normalize(char.get("format"), checked(value, char))
         except ValueError:
-            pass
+            if isinstance(value, float) and not math.isfinite(value):
+                value = repr(value)  # NaN and Infinity are not valid JSON
     name = name or characteristic
     return {
         "accessory": acc.name,
