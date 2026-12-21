@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +23,36 @@ OTP_USERNAME = "with-2fa"  # a user with two-factor authentication on
 # Self-signed test certificate for "localhost" only, like the UI's own (ssl.selfSigned)
 TLS_DIR = Path(__file__).parent / "tls"
 TLS_CERT = TLS_DIR / "cert.pem"
+
+
+def _js_string(v) -> str:
+    """JavaScript's String(v) for what JSON.parse can give."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if v is None:
+        return "null"
+    if isinstance(v, float) and v.is_integer() and abs(v) < 1e21:
+        return str(int(v))
+    if isinstance(v, (int, float)):
+        # shortcut: Python writes 1e-05 where JS writes 0.00001, only matters below 1e-4
+        return repr(v)
+    if isinstance(v, list):
+        return ",".join("" if x is None else _js_string(x) for x in v)
+    if isinstance(v, dict):
+        return "[object Object]"
+    return v
+
+
+def parse_int(v) -> float:
+    """Number.parseInt(v, 10): the leading integer of String(v), NaN when there is none."""
+    m = re.match(r"\s*([+-]?[0-9]+)", _js_string(v))
+    return int(m.group(1)) if m else float("nan")
+
+
+def parse_float(v) -> float:
+    """Number.parseFloat(v): the leading decimal number of String(v), NaN when there is none."""
+    m = re.match(r"\s*([+-]?(Infinity|([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?))", _js_string(v))
+    return float(m.group(1).replace("Infinity", "inf")) if m else float("nan")
 
 
 def _uid(aid: int, iid: int, typ: str) -> str:
@@ -107,7 +138,7 @@ def initial_services():
         ]),
         _service(5, 10, "LockMechanism", "Lock Mechanism", "Front Door", [
             _char(5, 11, "LockCurrentState", 1, "uint8", ro, minValue=0, maxValue=3),
-            _char(5, 12, "LockTargetState", 1, "uint8", rw, minValue=0, maxValue=1),
+            _char(5, 12, "LockTargetState", 1, "uint8", rw, minValue=0, maxValue=1, minStep=1, validValues=[0, 1]),
         ]),
         # renamed in Apple Home, which writes the new name back to ConfiguredName
         _service(6, 10, "Thermostat", "Thermostat", "Hallway Thermostat", [
@@ -129,12 +160,13 @@ def tv_services():
             _char(7, 11, "Active", 1, "uint8", rw, minValue=0, maxValue=1),
             _char(7, 12, "ActiveIdentifier", 1, "uint32", rw),
             _char(7, 13, "ConfiguredName", "Den TV", "string", rw),
-            _char(7, 14, "RemoteKey", None, "uint8", wo, minValue=0, maxValue=16),
+            _char(7, 14, "RemoteKey", None, "uint8", wo, minValue=0, maxValue=16, minStep=1,
+                  validValues=list(range(17))),
             _char(7, 15, "SleepDiscoveryMode", 1, "uint8", ro, minValue=0, maxValue=1),
         ]),
         _service(7, 20, "TelevisionSpeaker", "Television Speaker", "Den TV Speaker", [
             _char(7, 21, "Mute", False, "bool", rw),
-            _char(7, 22, "VolumeSelector", None, "uint8", wo, minValue=0, maxValue=1),
+            _char(7, 22, "VolumeSelector", None, "uint8", wo, minValue=0, maxValue=1, minStep=1, validValues=[0, 1]),
         ]),
     ]
     for i, (configured, visibility) in enumerate((("Game Console", 0), ("Streaming Box", 0), ("Antenna", 1)), 1):
@@ -294,15 +326,17 @@ class FakeHomebridge:
                     types = ", ".join(f"'{x['type']}'" for x in s["serviceCharacteristics"] if x["canWrite"])
                     return self._send(400, {"message": f"Invalid characteristicType. Valid types are: {types}."})
                 v = body.get("value")
-                if c["format"].startswith("uint") or c["format"] == "int":
-                    try:
-                        v = int(v)
-                    except (TypeError, ValueError):
+                if v is None or v == "":  # AccessorySetCharacteristicDto: @IsDefined, @IsNotEmpty
+                    return self._send(400, {"message": ["value should not be empty"], "error": "Bad Request", "statusCode": 400})
+                # setAccessoryCharacteristic: uint formats and float only. "int" (Brightness) goes
+                # through as sent, and parseInt/parseFloat read a leading number ("0abc" is 0).
+                parse = parse_int if c["format"].startswith("uint") else parse_float if c["format"] == "float" else None
+                if parse:
+                    v = parse(v)
+                    if v != v:
                         return self._send(400, {"message": "Invalid value. The value must be a number."})
                     if ("minValue" in c and v < c["minValue"]) or ("maxValue" in c and v > c["maxValue"]):
                         return self._send(400, {"message": f"Invalid value. The value must be between {c.get('minValue')} and {c.get('maxValue')}."})
-                elif c["format"] == "float":
-                    v = float(v)
                 elif c["format"] == "bool":
                     if isinstance(v, str):
                         v = {"true": True, "1": True, "false": False, "0": False}.get(v.lower(), v)

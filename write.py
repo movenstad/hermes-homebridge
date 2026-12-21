@@ -1,14 +1,17 @@
 """Writing one characteristic on one accessory.
 
 ``write()`` is the only code that sends a PUT, so every write path (``hb_set``, batches in
-``batch.py``, scenes later) gets the same name matching, value coercion, unlock/open/disarm
-guard and read-back. ``write_and_read_back()`` is the same write that also hands back the
-updated accessory. Neither raises for Homebridge errors; they return the outcome, so a caller
+``batch.py``, scenes later) gets the same name matching, value coercion and checks,
+unlock/open/disarm guard and read-back. ``describe()`` builds the fields every answer about one
+change shares. ``write_and_read_back()`` is the same write that also hands back the updated
+accessory. Neither raises for Homebridge errors; they return the outcome, so a caller
 that writes to many accessories can report each one.
 """
 
 from __future__ import annotations
 
+import math
+import re
 from typing import Any
 
 from .accessory import Accessory, normalize
@@ -33,6 +36,12 @@ READ_BACK_NOTE = (
 )
 
 
+_INT_FORMATS = {"int", "uint8", "uint16", "uint32", "uint64"}
+# A plain decimal number. Anything else ("0abc", "1_0", "inf") stays a string and is refused for
+# numeric formats: the UI's Number.parseInt would read "0abc" as 0, an unlock.
+_NUMBER = re.compile(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?")
+
+
 def coerce(value: Any, fmt: Any) -> Any:
     """Accept the strings a model tends to send ("true", "50", "21.5").
 
@@ -48,26 +57,70 @@ def coerce(value: Any, fmt: Any) -> Any:
         return True
     if low in {"false", "off", "no"}:
         return False
+    if not _NUMBER.fullmatch(v):
+        return v
     try:
         return int(v)
     except ValueError:
-        pass
-    try:
         return float(v)
-    except ValueError:
-        return v
+
+
+def checked(value: Any, char: dict) -> Any:
+    """The value as ``write()`` sends it: coerced, then checked against the characteristic's
+    format, minValue, maxValue, minStep and validValues (as hap-client passes them on).
+    Raises ValueError saying what is wrong. Formats other than bool, string and numbers
+    (tlv8, data) go through unchecked."""
+    fmt = char.get("format")
+    value = coerce(value, fmt)
+    if fmt == "bool":
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)) and value in (0, 1):
+            return bool(value)
+        raise ValueError("must be true or false")
+    if fmt == "string":
+        if not isinstance(value, str):
+            raise ValueError("must be a string")
+        return value
+    if fmt not in _INT_FORMATS and fmt != "float":
+        return value
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError("must be a number")
+    if fmt in _INT_FORMATS:
+        if value != int(value):  # "0.9" would otherwise become 0 somewhere down the line
+            raise ValueError("must be a whole number")
+        value = int(value)
+    lo, hi, step = (
+        v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        for v in (char.get("minValue"), char.get("maxValue"), char.get("minStep"))
+    )
+    if (lo is not None and value < lo) or (hi is not None and value > hi):
+        raise ValueError(
+            f"must be between {lo} and {hi}" if lo is not None and hi is not None
+            else f"must be at least {lo}" if hi is None else f"must be at most {hi}"
+        )
+    valid = char.get("validValues")
+    if isinstance(valid, list) and valid and value not in valid:
+        raise ValueError(f"must be one of {valid}")
+    if step and step > 0:
+        # HAP-NodeJS counts steps from minValue (Characteristic.validateUserInput)
+        steps = (value - (lo or 0)) / step
+        if abs(steps - round(steps)) > 1e-6:
+            raise ValueError(f"must be in steps of {step} from {lo or 0}")
+    return value
 
 
 def is_unsecure(characteristic: str, value: Any) -> bool:
+    """Whether the write unlocks, opens or disarms. Fails closed: a guarded characteristic with
+    a value that is not a whole number counts as unsecure."""
     blocked = _UNSECURE_WRITES.get(characteristic)
     if not blocked:
         return False
-    if isinstance(value, bool):
+    if isinstance(value, float) and value.is_integer():
         value = int(value)
-    try:
-        return int(value) in blocked
-    except (TypeError, ValueError):
-        return False
+    if isinstance(value, bool) or not isinstance(value, int):
+        return True
+    return value in blocked
 
 
 def writable_name(acc: Accessory, characteristic: str) -> str:
@@ -80,14 +133,24 @@ def writable_name(acc: Accessory, characteristic: str) -> str:
     return next((t for t in writable if t.lower() == name.lower()), "")
 
 
-def requested(acc: Accessory, characteristic: str, value: Any) -> Any:
-    """The value as ``write()`` would send it, reported the way read-backs are (bools as
-    true/false). Unchanged when the accessory has no such writable characteristic."""
+def describe(acc: Accessory, characteristic: str, value: Any) -> dict:
+    """The fields every answer about one change shares: which accessory and characteristic,
+    the value as ``write()`` sends it (as given when it does not fit), and the value before."""
     name = writable_name(acc, characteristic)
-    if not name:
-        return value
-    fmt = acc.writable()[name].get("format")
-    return normalize(fmt, coerce(value, fmt))
+    if name:
+        char = acc.writable()[name]
+        try:
+            value = normalize(char.get("format"), checked(value, char))
+        except ValueError:
+            pass
+    name = name or characteristic
+    return {
+        "accessory": acc.name,
+        "id": acc.id,
+        "characteristic": name,
+        "requested": value,
+        "before": acc.value(name),
+    }
 
 
 def write(
@@ -133,8 +196,13 @@ def write_and_read_back(
             "error": f"{acc.name} has no writable '{characteristic}'.",
             "writable": sorted(acc.settable()),
         }, acc
-    fmt = writable[name].get("format")
-    value = coerce(value, fmt)
+    try:
+        value = checked(value, writable[name])
+    except ValueError as exc:
+        return {
+            "error": f"Not sent: {name} on '{acc.name}' {exc}, not {value!r}.",
+            "accessory": acc.name, "id": acc.id, "characteristic": name,
+        }, acc
     if is_unsecure(name, value) and not allow_unsecure:
         return {
             "error": f"Refused: setting {name} to {value!r} would unlock, open or disarm "
@@ -142,29 +210,17 @@ def write_and_read_back(
                      f"with: {set_hint('allow_unsecure_actions')} true",
             "blocked": True,
         }, acc
-    before = acc.value(name)
+    change = describe(acc, name, value)
     try:
         updated = acc.refreshed(client.set_characteristic(acc.id, name, value))
     except UnconfirmedWrite as exc:
-        return {
-            "unconfirmed": True,
-            "accessory": acc.name,
-            "id": acc.id,
-            "characteristic": name,
-            "requested": normalize(fmt, value),
-            "note": str(exc),
-            "before": before,
-        }, acc
+        return {"unconfirmed": True, **change, "note": str(exc)}, acc
     except HomebridgeError as exc:
         return {"error": str(exc), "accessory": acc.name, "id": acc.id, "characteristic": name}, acc
     out = {
         "success": True,
-        "accessory": acc.name,
-        "id": acc.id,
-        "characteristic": name,
-        "requested": normalize(fmt, value),
+        **change,
         "note": READ_BACK_NOTE,
-        "before": before,
         "now": updated.value(name),  # None for a write-only characteristic
         "values": updated.state(),
     }

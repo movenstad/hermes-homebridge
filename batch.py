@@ -15,18 +15,18 @@ seconds by default and a plugin cannot raise that, so no new write starts after
 from __future__ import annotations
 
 import json
-import time
 from typing import Any
 
 from .accessory import Accessory
+from .client import clock
 from .home import Home, ToolError
-from .write import READ_BACK_NOTE, requested, writable_name, write_and_read_back
+from .write import READ_BACK_NOTE, describe, write_and_read_back
 
 MAX_CHANGES = 20
 TIME_BUDGET_SECONDS = 300.0
 STATUSES = ("done", "failed", "unconfirmed", "blocked", "skipped_fault", "not_started")
 
-_now = time.monotonic  # replaced in tests
+_now = clock  # the token expiry's clock, which counts system suspend; replaced in tests
 
 READ_BACK_FAULT = (
     "Homebridge accepted the write, but the read-back reports a fault, so the device may not "
@@ -86,16 +86,7 @@ def _resolve(home: Home, changes: list) -> list[tuple[Accessory, str, Any]]:
 
 
 def _result(acc: Accessory, characteristic: str, value: Any, status: str) -> dict:
-    name = writable_name(acc, characteristic) or characteristic
-    return {
-        "accessory": acc.name,
-        "id": acc.id,
-        "characteristic": name,
-        "requested": requested(acc, characteristic, value),
-        "status": status,
-        "before": acc.value(name),
-        "now": None,
-    }
+    return {**describe(acc, characteristic, value), "status": status, "now": None}
 
 
 def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
@@ -136,7 +127,7 @@ def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
                 result["writable"] = out["writable"]
         else:
             result = _result(acc, characteristic, value, "done")
-            result.update(before=out["before"], now=out["now"], requested=out["requested"])
+            result["now"] = out["now"]
             if out.get("fault"):
                 result.update(status="failed", error=READ_BACK_FAULT, fault=True)
                 fault_notes[updated.fault_note] = None
