@@ -61,11 +61,8 @@ Let a state change (motion, door opened, leak) wake the agent instead of polling
 
 ## Smaller items
 
-- Going public (#30): the repository keeps its history. The early history holds setup
-  metadata from a real install, which the owner accepts after a review. Real credentials
-  would block the release until rotated. Old data stays reachable on GitHub (pull-request
-  refs, forks, caches) even after a rewrite. Steps in `docs/release.md`; the owner changes
-  the visibility.
+- Going public (#30): the repository keeps its history, and the owner changes the
+  visibility after the review in `docs/release.md`.
 
 ## Out of scope
 
