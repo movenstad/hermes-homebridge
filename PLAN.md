@@ -61,8 +61,9 @@ Let a state change (motion, door opened, leak) wake the agent instead of polling
 
 ## Smaller items
 
-- Before the repository goes public: the early history contains values from a real install, so
-  publish from a fresh history.
+- Going public (#30): the repository keeps its history. A review found no credentials, and the
+  owner accepted what is left in the early history. A rewrite would not remove it from GitHub,
+  which keeps pull-request refs and edit history. The owner changes the visibility.
 
 ## Out of scope
 
