@@ -6,6 +6,7 @@ import importlib.util
 import json
 import ssl
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -55,12 +56,23 @@ class FakeCtx:
         self.skills[name] = path
 
 
+@pytest.fixture(autouse=True)
+def secrets(monkeypatch):
+    """The test seam for credentials: a stand-in for Hermes' agent.secret_scope, holding the
+    active profile's secrets. Tests change this dict, never os.environ."""
+    store = {"HOMEBRIDGE_USERNAME": USERNAME, "HOMEBRIDGE_PASSWORD": PASSWORD}
+    scope = types.ModuleType("agent.secret_scope")
+    scope.get_secret = lambda name, default=None: store.get(name, default)
+    agent = types.ModuleType("agent")
+    agent.secret_scope = scope
+    monkeypatch.setitem(sys.modules, "agent", agent)
+    monkeypatch.setitem(sys.modules, "agent.secret_scope", scope)
+    return store
+
+
 @pytest.fixture()
-def hb(monkeypatch):
+def hb():
     fake = FakeHomebridge().start()
-    monkeypatch.setenv("HOMEBRIDGE_USERNAME", USERNAME)
-    monkeypatch.setenv("HOMEBRIDGE_PASSWORD", PASSWORD)
-    monkeypatch.delenv("HOMEBRIDGE_URL", raising=False)
     ctx = FakeCtx({"url": fake.url})
     plugin.register(ctx)
     yield fake, ctx
@@ -87,15 +99,15 @@ def test_register_exposes_tools_command_skill(hb):
         assert f"  {key}:\n    type: list" in manifest
 
 
-def test_check_fn_needs_credentials_or_url(hb, monkeypatch):
+def test_check_fn_needs_credentials_or_url(hb, secrets):
     _, ctx = hb
     check = ctx.tools["hb_set"][1]
     assert check() is True
-    monkeypatch.delenv("HOMEBRIDGE_PASSWORD")
+    del secrets["HOMEBRIDGE_PASSWORD"]
     assert check() is True  # a URL alone may be a UI without authentication
     ctx.config["url"] = ""
     assert check() is False
-    monkeypatch.setenv("HOMEBRIDGE_URL", "http://192.168.1.50:8581")
+    secrets["HOMEBRIDGE_URL"] = "http://192.168.1.50:8581"
     assert check() is True
 
 
@@ -369,9 +381,9 @@ def test_expired_token_relogs_once(hb):
     assert out["count"] == 5 and fake.logins == 2
 
 
-def test_wrong_password_is_clear_error(hb, monkeypatch):
+def test_wrong_password_is_clear_error(hb, secrets):
     _, ctx = hb
-    monkeypatch.setenv("HOMEBRIDGE_PASSWORD", "nope")
+    secrets["HOMEBRIDGE_PASSWORD"] = "nope"
     out = call(ctx, "hb_list_accessories")
     assert "403" in out["error"] or "refused" in out["error"]
 
@@ -1012,7 +1024,7 @@ def test_filter_changes_apply_on_the_next_call(hb):
 
 
 @pytest.fixture()
-def server(monkeypatch):
+def server():
     """Start a FakeHomebridge with options; returns (fake, ctx) with plugin registered."""
     started = []
 
@@ -1023,9 +1035,6 @@ def server(monkeypatch):
         plugin.register(ctx)
         return fake, ctx
 
-    monkeypatch.setenv("HOMEBRIDGE_USERNAME", USERNAME)
-    monkeypatch.setenv("HOMEBRIDGE_PASSWORD", PASSWORD)
-    monkeypatch.delenv("HOMEBRIDGE_URL", raising=False)
     yield start
     for fake in started:
         fake.stop()
@@ -1076,9 +1085,8 @@ def test_plain_http_hint_for_old_and_new_openssl():
     assert _tls_hint(ssl.SSLError(1, "[SSL] handshake failure")) == ""
 
 
-def test_ui_without_authentication(server, monkeypatch):
-    monkeypatch.delenv("HOMEBRIDGE_USERNAME")
-    monkeypatch.delenv("HOMEBRIDGE_PASSWORD")
+def test_ui_without_authentication(server, secrets):
+    secrets.clear()
     fake, ctx = server(auth="none")
     assert ctx.tools["hb_list_accessories"][1]() is True
     assert call(ctx, "hb_list_accessories")["count"] == 5
@@ -1086,26 +1094,174 @@ def test_ui_without_authentication(server, monkeypatch):
     assert not any(p == "/api/auth/login" for _, p in fake.requests)
 
 
-def test_no_credentials_but_ui_needs_login(server, monkeypatch):
-    monkeypatch.delenv("HOMEBRIDGE_USERNAME")
-    monkeypatch.delenv("HOMEBRIDGE_PASSWORD")
+def test_no_credentials_but_ui_needs_login(server, secrets):
+    secrets.clear()
     _, ctx = server()
     out = call(ctx, "hb_list_accessories")
     assert "requires a login" in out["error"]
 
 
-def test_only_one_credential_set(server, monkeypatch):
-    monkeypatch.delenv("HOMEBRIDGE_PASSWORD")
+def test_only_one_credential_set(server, secrets):
+    del secrets["HOMEBRIDGE_PASSWORD"]
     _, ctx = server(auth="none")
     out = call(ctx, "hb_list_accessories")
     assert "Only one of HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD" in out["error"]
 
 
-def test_user_with_2fa(server, monkeypatch):
-    monkeypatch.setenv("HOMEBRIDGE_USERNAME", OTP_USERNAME)
+def test_user_with_2fa(server, secrets):
+    secrets["HOMEBRIDGE_USERNAME"] = OTP_USERNAME
     _, ctx = server()
     out = call(ctx, "hb_list_accessories")
     assert "two-factor" in out["error"] and "without 2FA" in out["error"]
+
+
+# ------------------------------------------------------------------ hardening (#27)
+
+
+def test_credentials_come_from_the_secret_scope_only(server, secrets, monkeypatch):
+    """No os.environ fallback, not even when Hermes' secret scope cannot be imported."""
+    del secrets["HOMEBRIDGE_PASSWORD"]
+    monkeypatch.setenv("HOMEBRIDGE_PASSWORD", PASSWORD)
+    fake, ctx = server()
+    assert "Only one of HOMEBRIDGE_USERNAME" in call(ctx, "hb_list_accessories")["error"]
+    monkeypatch.setitem(sys.modules, "agent.secret_scope", None)  # import now fails
+    assert "secret_scope" in call(ctx, "hb_list_accessories")["error"]
+    assert not any(p == "/api/auth/login" for _, p in fake.requests)
+
+
+def test_secret_scope_failure_stops_the_call(server, secrets, monkeypatch):
+    monkeypatch.setenv("HOMEBRIDGE_USERNAME", USERNAME)
+    monkeypatch.setenv("HOMEBRIDGE_PASSWORD", PASSWORD)
+    fake, ctx = server()
+
+    def unscoped(name, default=None):
+        raise RuntimeError(f"get_secret({name!r}) called with no profile secret scope active")
+
+    monkeypatch.setattr(sys.modules["agent.secret_scope"], "get_secret", unscoped)
+    assert "no profile secret scope" in call(ctx, "hb_list_accessories")["error"]
+    assert not fake.requests
+
+
+def test_each_call_uses_the_active_profiles_secrets(server, secrets):
+    fake, ctx = server()
+    assert call(ctx, "hb_list_accessories")["count"] == 5
+    secrets["HOMEBRIDGE_PASSWORD"] = "other-profile-password"  # another profile's scope
+    assert "login failed" in call(ctx, "hb_list_accessories")["error"]
+
+
+def _redirect(fake, method, path, to, status=302):
+    fake.answers[(method, path)] = (status, {}, {"Location": to.url + path})
+
+
+@pytest.mark.parametrize("method, path", [
+    ("GET", "/api/accessories"),
+    ("POST", "/api/auth/login"),
+])
+def test_redirects_are_refused(server, method, path):
+    """urllib would follow a GET redirect with the Authorization header to any host."""
+    fake, ctx = server()
+    other, _ = server()
+    _redirect(fake, method, path, other)
+    out = call(ctx, "hb_list_accessories")
+    assert "redirect" in out["error"] and "HTTP 302" in out["error"]
+    assert other.requests == []
+
+
+def test_put_redirect_is_refused_and_not_repeated(server):
+    fake, ctx = server()
+    other, _ = server()
+    uid = _svc(fake, "Living Room Lamp")["uniqueId"]
+    _redirect(fake, "PUT", f"/api/accessories/{uid}", other, status=307)
+    out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
+    assert "redirect" in out["error"] and "success" not in out
+    assert len(puts(fake)) == 1 and other.requests == []
+
+
+def test_url_with_credentials_is_refused_without_echoing_them(server):
+    fake, ctx = server()
+    ctx.config["url"] = f"http://hermes:hunter2@127.0.0.1:{fake.port}"
+    out = call(ctx, "hb_list_accessories")
+    assert "user name or password" in out["error"] and "hunter2" not in out["error"]
+    text = ctx.commands["homebridge"]("")
+    assert "user name or password" in text and "hunter2" not in text
+    assert fake.requests == []
+
+
+@pytest.mark.parametrize("payload", [None, {}, "accessories", 5])
+def test_accessory_list_of_the_wrong_shape_is_an_error(server, payload):
+    fake, ctx = server()
+    fake.answers[("GET", "/api/accessories")] = (200, payload, {})
+    assert "not the expected list" in call(ctx, "hb_list_accessories")["error"]
+
+
+def test_empty_accessory_list_is_still_valid(server):
+    fake, ctx = server()
+    fake.answers[("GET", "/api/accessories")] = (200, [], {})
+    out = call(ctx, "hb_list_accessories")
+    assert out["count"] == 0 and "insecure mode" in out["note"]
+
+
+def test_login_answer_of_the_wrong_shape_is_an_error(server):
+    fake, ctx = server()
+    fake.answers[("POST", "/api/auth/login")] = (201, ["tok1"], {})
+    assert "not the expected object" in call(ctx, "hb_list_accessories")["error"]
+
+
+def test_single_accessory_of_the_wrong_shape_is_an_error(server):
+    fake, ctx = server()
+    uid = _svc(fake, "Living Room Lamp")["uniqueId"]
+    fake.answers[("GET", f"/api/accessories/{uid}")] = (200, [], {})
+    out = call(ctx, "hb_get_accessory", accessory="Living Room Lamp")
+    assert "not the expected object" in out["error"]
+
+
+def test_layout_of_the_wrong_shape_fails_closed_for_room_patterns(server):
+    fake, ctx = server(config={"accessory_denylist": ["room:Lounge"]})
+    set_rooms(fake)
+    fake.answers[("GET", "/api/accessories/layout")] = (200, {"rooms": []}, {})
+    assert "not the expected list" in call(ctx, "hb_list_accessories")["error"]
+    ctx.config["accessory_denylist"] = []  # without room patterns, only the rooms are lost
+    out = call(ctx, "hb_list_accessories")
+    assert out["count"] == 5 and "rooms" not in out
+
+
+@pytest.mark.parametrize("answer", [None, [1], {"message": "ok"}])
+def test_malformed_put_answer_is_unconfirmed(server, answer):
+    fake, ctx = server()
+    fake.after_put = lambda s: (200, answer)
+    out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
+    assert out["unconfirmed"] is True and "success" not in out and "error" not in out
+    assert "did not confirm" in out["note"] and out["requested"] is True
+    assert out["accessory"] == "Living Room Lamp" and out["before"] is False
+    out = call(ctx, "hb_set_many", changes=[change("Living Room Lamp", "On", False),
+                                            change("Kitchen Lamp", "On", False)])
+    assert [r["status"] for r in out["results"]] == ["unconfirmed", "unconfirmed"]
+    assert out["summary"] == {"unconfirmed": 2}
+    assert "did not confirm" in out["results"][0]["note"]
+
+
+def test_put_rejected_with_401_is_not_sent_again(server):
+    """The UI's AuthGuard answers 401 before the controller runs, so nothing was written; the
+    plugin still never resends a write on its own."""
+    fake, ctx = server()
+    uid = _svc(fake, "Living Room Lamp")["uniqueId"]
+    fake.answers[("PUT", f"/api/accessories/{uid}")] = (401, {"message": "Unauthorized", "statusCode": 401}, {})
+    out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
+    assert "401" in out["error"] and "not sent" in out["error"] and "success" not in out
+    assert len(puts(fake)) == 1 and fake.logins == 1
+    fake.answers.clear()
+    out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
+    assert out["success"] and fake.logins == 2  # the next call logs in fresh
+
+
+def test_oversized_answers_are_refused(server, monkeypatch):
+    client = sys.modules["hermes_homebridge.client"]
+    monkeypatch.setattr(client, "MAX_RESPONSE_BYTES", 4096)
+    fake, ctx = server()
+    assert "larger than" in call(ctx, "hb_list_accessories")["error"]  # the list is ~19 KB
+    fake.answers[("GET", "/api/accessories")] = (500, b"x" * 5000, {})
+    out = call(ctx, "hb_list_accessories")
+    assert "HTTP 500" in out["error"] and "larger than" in out["error"]
 
 
 def test_connect_reuses_client_until_settings_change(server):

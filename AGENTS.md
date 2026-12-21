@@ -12,7 +12,7 @@ A Hermes Agent plugin that reads and controls Homebridge accessories through the
 |---|---|
 | `__init__.py` | `register(ctx)`: tools, the `/homebridge` command, the bundled skill |
 | `settings.py` | `Settings`: plugin settings and secrets, read on every call |
-| `client.py` | HTTP client and `connect(settings)`: login (password or no-auth), token reuse, TLS, error messages |
+| `client.py` | HTTP client and `connect(settings)`: login (password or no-auth), token reuse, TLS, no redirects, size cap, JSON shape checks, error messages |
 | `accessory.py` | `Accessory`: one service from the API, its values, names, fault, list and detail forms |
 | `accessory_filter.py` | `AccessoryFilter`: the deny, allow and read-only patterns; no I/O |
 | `home.py` | `Home`: one call's accessories and rooms, with the filter applied; `find` one by name, `select` by room or query |

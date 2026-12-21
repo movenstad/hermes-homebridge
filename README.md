@@ -66,8 +66,8 @@ same room is only switched when it is on the list.
 - Every name is checked first. If one matches nothing or several accessories, nothing is
   written.
 - Then the changes run one after another, in the order given. Each one gets its own result
-  (`done`, `failed`, `blocked`, `skipped_fault` or `not_started`), and one failure does not
-  stop the rest.
+  (`done`, `failed`, `unconfirmed`, `blocked`, `skipped_fault` or `not_started`), and one
+  failure does not stop the rest.
 - An accessory that reports a fault is skipped, since the write would likely not take effect.
 - At most 20 changes per call. Each write makes the Homebridge UI reload every accessory, so
   the tool starts no new write after 300 seconds and reports the rest as `not_started`. That
@@ -200,6 +200,26 @@ hermes config set plugins.entries.hermes-homebridge.settings.ca_file ~/homebridg
 hermes config set plugins.entries.hermes-homebridge.settings.verify_ssl false
 ```
 
+### Plain HTTP and other connection safeguards
+
+On an `http://` URL nothing is encrypted: the Homebridge UI password, the login token,
+accessory data and every command cross the network as plain text. That is the UI's default
+and fine on a home LAN you trust. Anywhere else (a shared network, a VPN you do not control,
+across the internet), use an `https://` URL as described above.
+
+The plugin also guards the connection on its own:
+
+- `HOMEBRIDGE_USERNAME`, `HOMEBRIDGE_PASSWORD` and `HOMEBRIDGE_URL` are read through Hermes'
+  secret scope for the active profile, never straight from the process environment. If Hermes
+  cannot read them, the call stops with an error.
+- A URL with a user name or password in it (`http://user:pass@host`) is refused. Put the login
+  in `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` instead.
+- Redirects are refused, so the login token never goes to another address. The UI API never
+  redirects. If something in front of it does, for example a proxy sending `http` to `https`,
+  set the URL it redirects to.
+- An answer larger than 8 MiB is refused. The accessory list is the largest answer, at about
+  2 KB per accessory.
+
 Restart the gateway (`systemctl --user restart hermes-gateway`) and try `/homebridge`. The
 same goes for updates: the gateway keeps the old plugin code loaded until it restarts, and a
 new session is not enough.
@@ -240,7 +260,12 @@ false (the sensor reports it is not working) turn into a `fault: true` flag
   report the new value before the device has actually changed, or miss a change made
   elsewhere.
 - The login token lasts as long as the UI session timeout (8 hours by default). The plugin
-  logs in again by itself.
+  logs in again by itself. A read whose token is rejected is retried once after a new login.
+  A write never is: it fails with a note that it was not sent (the UI refuses a bad token
+  before it runs the write), and the next call logs in again.
+- If Homebridge takes a write but does not answer with the updated accessory, the result is
+  `unconfirmed: true` instead of `success`. The device may or may not have changed. Read it
+  before sending the write again.
 
 ## Development
 
@@ -258,4 +283,6 @@ checks against a pinned hermes-agent commit.
 `tests/fake_homebridge.py` copies the request handling of homebridge-config-ui-x 5.29
 (password and no-auth login, 2FA refusal, Bearer auth, the accessory list, room layouts, and
 the PUT type checks). It can serve HTTPS with `tests/tls/`, a throwaway self-signed
-certificate for `localhost` made only for these tests.
+certificate for `localhost` made only for these tests. Tests can also make it answer with
+redirects, JSON of the wrong shape or oversized bodies. Credentials reach the plugin through
+a stand-in for Hermes' `agent.secret_scope`, never through environment variables.

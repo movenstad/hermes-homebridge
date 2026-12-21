@@ -13,7 +13,7 @@ from typing import Any
 
 from .accessory import Accessory, normalize
 from .accessory_filter import READ_ONLY
-from .client import HomebridgeClient, HomebridgeError
+from .client import HomebridgeClient, HomebridgeError, UnconfirmedWrite
 from .settings import set_hint
 
 # Writes that make the home less secure. Blocked unless the user turns on the
@@ -99,7 +99,8 @@ def write(
     allow_unsecure: bool,
 ) -> dict:
     """Set one characteristic and read it back. Returns the tool's answer for this accessory:
-    ``success`` with ``before`` and ``now``, or an ``error`` (``blocked`` and ``read_only`` by
+    ``success`` with ``before`` and ``now``, ``unconfirmed`` when Homebridge took the write but
+    its answer does not show the result, or an ``error`` (``blocked`` and ``read_only`` by
     the accessory filter, not writable, ``blocked`` by the guard, or refused by Homebridge)."""
     return write_and_read_back(client, acc, characteristic, value, allow_unsecure=allow_unsecure)[0]
 
@@ -144,9 +145,18 @@ def write_and_read_back(
     before = acc.value(name)
     try:
         updated = acc.refreshed(client.set_characteristic(acc.id, name, value))
+    except UnconfirmedWrite as exc:
+        return {
+            "unconfirmed": True,
+            "accessory": acc.name,
+            "id": acc.id,
+            "characteristic": name,
+            "requested": normalize(fmt, value),
+            "note": str(exc),
+            "before": before,
+        }, acc
     except HomebridgeError as exc:
         return {"error": str(exc), "accessory": acc.name, "id": acc.id, "characteristic": name}, acc
-    read_back = updated is not acc
     out = {
         "success": True,
         "accessory": acc.name,
@@ -155,8 +165,8 @@ def write_and_read_back(
         "requested": normalize(fmt, value),
         "note": READ_BACK_NOTE,
         "before": before,
-        "now": updated.value(name) if read_back else None,
-        "values": updated.state() if read_back else None,
+        "now": updated.value(name),  # None for a write-only characteristic
+        "values": updated.state(),
     }
     if updated.fault:
         out["fault"] = True

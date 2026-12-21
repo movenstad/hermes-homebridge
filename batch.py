@@ -24,7 +24,7 @@ from .write import READ_BACK_NOTE, requested, writable_name, write_and_read_back
 
 MAX_CHANGES = 20
 TIME_BUDGET_SECONDS = 300.0
-STATUSES = ("done", "failed", "blocked", "skipped_fault", "not_started")
+STATUSES = ("done", "failed", "unconfirmed", "blocked", "skipped_fault", "not_started")
 
 _now = time.monotonic  # replaced in tests
 
@@ -126,6 +126,9 @@ def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
             result.update(error=out["error"], blocked=True)
             if out.get("read_only"):
                 result["read_only"] = True
+        elif out.get("unconfirmed"):
+            result = _result(acc, characteristic, value, "unconfirmed")
+            result["note"] = out["note"]
         elif "error" in out:
             result = _result(acc, characteristic, value, "failed")
             result["error"] = out["error"]

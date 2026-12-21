@@ -161,7 +161,11 @@ class FakeHomebridge:
         self.requests: list[tuple[str, str]] = []
         # Called with the service after each accepted PUT, before the answer is built: a
         # stand-in for what the device plugin does meanwhile (for example set StatusFault).
+        # When it returns (status, payload), that is sent instead of the updated service.
         self.after_put = None
+        # Canned answers by (method, path): (status, payload, headers). A bytes payload is sent
+        # as it is. Stands in for what a proxy or a broken server might answer instead.
+        self.answers: dict[tuple[str, str], tuple] = {}
         self._n = 0
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         if tls:
@@ -205,13 +209,23 @@ class FakeHomebridge:
             def log_message(self, *a):
                 pass
 
-            def _send(self, status, payload):
-                body = json.dumps(payload).encode()
+            def _send(self, status, payload, headers=None):
+                body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
+                for k, v in (headers or {}).items():
+                    self.send_header(k, v)
                 self.end_headers()
                 self.wfile.write(body)
+
+            def _canned(self, method):
+                fake.requests.append((method, self.path))
+                answer = fake.answers.get((method, self.path))
+                if answer:
+                    self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                    self._send(*answer)
+                return bool(answer)
 
             def _body(self):
                 n = int(self.headers.get("Content-Length") or 0)
@@ -232,7 +246,8 @@ class FakeHomebridge:
                 return self._send(201, {"access_token": tok, "token_type": "Bearer", "expires_in": 28800})
 
             def do_POST(self):
-                fake.requests.append(("POST", self.path))
+                if self._canned("POST"):
+                    return
                 if self.path == "/api/auth/login":
                     body = self._body()
                     if body.get("username") == OTP_USERNAME and body.get("password") == PASSWORD:
@@ -250,8 +265,7 @@ class FakeHomebridge:
                 self._send(404, {"message": "Not Found"})
 
             def do_GET(self):
-                fake.requests.append(("GET", self.path))
-                if not self._authed():
+                if self._canned("GET") or not self._authed():
                     return
                 if self.path == "/api/accessories":
                     return self._send(200, fake.services)
@@ -269,8 +283,7 @@ class FakeHomebridge:
                 self._send(404, {"message": "Not Found"})
 
             def do_PUT(self):
-                fake.requests.append(("PUT", self.path))
-                if not self._authed():
+                if self._canned("PUT") or not self._authed():
                     return
                 s = fake.find(self.path.rsplit("/", 1)[1])
                 if not s:
@@ -301,8 +314,7 @@ class FakeHomebridge:
                     v = int(v)  # stored and read back from HAP as 1/0
                 c["value"] = v
                 s["values"][c["type"]] = v
-                if fake.after_put:
-                    fake.after_put(s)
-                self._send(200, copy.deepcopy(s))
+                answer = fake.after_put(s) if fake.after_put else None
+                self._send(*(answer or (200, copy.deepcopy(s))))
 
         return Handler
