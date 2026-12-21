@@ -229,7 +229,6 @@ false (the sensor reports it is not working) turn into a `fault: true` flag
 | `url` | empty | Homebridge UI address. Empty falls back to `HOMEBRIDGE_URL`, then `http://homebridge.local:8581`. |
 | `allow_unsecure_actions` | `false` | Allow unlock, open and disarm. |
 | `verify_ssl` | `true` | Check the certificate of an `https://` URL. |
-
 | `ca_file` | empty | PEM certificate to trust for an `https://` URL, such as the UI's self-signed one. |
 | `timeout_seconds` | `25` | Per-request timeout. Listing can be slow with many child bridges. |
 | `accessory_denylist` | empty | Patterns for accessories hidden from Hermes. See Limiting what Hermes can see and change. |

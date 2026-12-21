@@ -1347,7 +1347,7 @@ def test_invalid_filter_lists_are_errors_naming_the_setting(hb, key, value):
         assert f"plugins.entries.hermes-homebridge.settings.{key}" in out["error"], out
         assert "accessories" not in out
     assert key in ctx.commands["homebridge"]("")
-    assert puts(fake) == [] and not any(p == "/api/accessories" for _, p in fake.requests)
+    assert fake.requests == [] and fake.logins == 0  # a settings error never reaches the network
 
 
 @pytest.mark.parametrize("value", [None, [], "", "  "])
