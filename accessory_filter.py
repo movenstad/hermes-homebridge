@@ -2,7 +2,7 @@
 
 Three lists of patterns from the settings, all empty by default:
 
-- ``accessory_denylist``: accessories Hermes never sees.
+- ``accessory_denylist``: accessories left out of every listing and refused by every tool.
 - ``accessory_allowlist``: when not empty, Hermes sees only these.
 - ``read_only_accessories``: accessories Hermes sees but never writes to.
 
@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING, Optional
 
+from .settings import CONFIG_PATH, SettingsError
+
 if TYPE_CHECKING:
     from .accessory import Accessory
 
@@ -47,14 +49,17 @@ class Verdict:
 
 
 class _Pattern:
-    def __init__(self, text: str):
+    def __init__(self, text: str, setting: str):
         self.text = text
         kind, _, rest = text.partition(":")
         kind = kind.strip().lower()
-        if kind in ("room", "type") and rest.strip():
+        if kind in ("room", "type") and not rest.strip():
+            raise SettingsError(
+                f"'{text}' in {CONFIG_PATH}.{setting} has nothing after '{kind}:'. Nothing is done "
+                f"until it is fixed. Give a glob such as room:Study or type:Lock*, or remove it."
+            )
+        if kind in ("room", "type"):
             self.kind, self.glob = kind, rest.strip().lower()
-        elif kind in ("room", "type"):
-            self.kind, self.glob = "", ""  # empty glob after the prefix: ignored
         else:
             self.kind, self.glob = "name", text.strip().lower()
 
@@ -72,24 +77,18 @@ class _Pattern:
             return bool(acc.room) and fnmatchcase(acc.room.lower(), self.glob)
         if self.kind == "type":
             return any(t and fnmatchcase(t.lower(), self.glob) for t in (acc.type, acc.hap_type))
-        if self.kind == "name":
-            if self.glob == "*":  # everything, even an accessory without a name
-                return True
-            if self.is_id:
-                return acc.id.lower() == self.glob
-            return any(fnmatchcase(n.lower(), self.glob) for n in acc.names() if n)
-        return False
-
-
-def _patterns(entries: list[str]) -> list[_Pattern]:
-    return [p for p in (_Pattern(e) for e in entries) if p.kind]
+        if self.glob == "*":  # everything, even an accessory without a name
+            return True
+        if self.is_id:
+            return acc.id.lower() == self.glob
+        return any(fnmatchcase(n.lower(), self.glob) for n in acc.names() if n)
 
 
 class AccessoryFilter:
     def __init__(self, deny: list[str] = (), allow: list[str] = (), read_only: list[str] = ()):
-        self._deny = _patterns(list(deny))
-        self._allow = _patterns(list(allow))
-        self._read_only = _patterns(list(read_only))
+        self._deny = [_Pattern(e, DENY) for e in deny]
+        self._allow = [_Pattern(e, ALLOW) for e in allow]
+        self._read_only = [_Pattern(e, READ_ONLY) for e in read_only]
 
     @classmethod
     def from_settings(cls, settings) -> "AccessoryFilter":
@@ -101,12 +100,14 @@ class AccessoryFilter:
 
     @property
     def needs_rooms(self) -> bool:
-        """A room: pattern is configured, so rooms must be known before filtering."""
+        """A room: pattern is configured, so a home without rooms explains an empty list."""
         return any(p.kind == "room" for p in self._patterns)
 
     @property
     def needs_layout(self) -> bool:
-        """Rooms or UI names (both from the layout) can decide a pattern."""
+        """Rooms or UI names (both from the layout) can decide a pattern. Then the layout is
+        required: a name pattern cannot tell a UI name from the others, so without the layout
+        it could miss the accessory it was meant for."""
         return any(p.needs_layout for p in self._patterns)
 
     def hidden(self, acc: "Accessory") -> Optional[Verdict]:

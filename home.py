@@ -30,10 +30,10 @@ NO_ROOMS = (
 
 def layout_needed(exc: Exception) -> str:
     return (
-        f"The accessory filter uses room: patterns, and the room layout could not be read "
-        f"({exc}). Nothing is shown or changed until it can be read, so no accessory slips "
-        f"through. Try again, or remove the room: patterns from {CONFIG_PATH}.{DENY}, {ALLOW} "
-        f"and {READ_ONLY}."
+        f"The accessory filter has room: or name patterns, which can match a room or a name "
+        f"set in the Homebridge UI, and the UI layout could not be read ({exc}). Nothing is "
+        f"shown or changed until it can be read, so no accessory slips through. Try again, or "
+        f"use type: patterns or accessory ids in {CONFIG_PATH}.{DENY}, {ALLOW} and {READ_ONLY}."
     )
 
 
@@ -90,8 +90,9 @@ class Home:
         """Every accessory the UI shows, hidden ones included. One list request per Home.
 
         When a filter pattern can match on a room or a UI name, the layout is read first, so
-        the filter sees what the tools will show. Without the layout a room: pattern could
-        let through an accessory it should hide, so then the call fails instead.
+        the filter sees what the tools will show. Without the layout such a pattern could let
+        through an accessory it should hide or protect, so then the call fails instead. A
+        layout of the wrong JSON shape is a HomebridgeError too (``get_layout``).
         """
         if self._all is None:
             accessories = Accessory.visible(self.client.list_services())
@@ -99,10 +100,7 @@ class Home:
                 try:
                     self._rooms = apply_layout(self.client.get_layout(), accessories)
                 except HomebridgeError as exc:
-                    if self.filter.needs_rooms:
-                        raise ToolError({"error": layout_needed(exc)})
-                    logger.debug("hermes-homebridge: no layout: %s", exc)
-                    self._rooms = []
+                    raise ToolError({"error": layout_needed(exc)})
             self._all = accessories
         return self._all
 
@@ -134,7 +132,7 @@ class Home:
     def rooms(self) -> list[str]:
         """Room names in layout order, [] when no rooms are set up. Rooms and UI names are
         extras: when the layout cannot be read, this is [] and everything else still works
-        (unless the accessory filter uses rooms, see ``_everything``)."""
+        (unless an accessory filter pattern needs the layout, see ``_everything``)."""
         accessories = self._everything()
         if self._rooms is None:
             try:

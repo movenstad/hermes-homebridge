@@ -16,7 +16,7 @@ from .accessory_filter import ALLOW, DENY, AccessoryFilter
 from .batch import write_batch
 from .client import HomebridgeError, connect
 from .home import NO_ROOMS, Home, ToolError
-from .settings import CONFIG_PATH, Settings, is_configured
+from .settings import CONFIG_PATH, Settings, SettingsError, is_configured
 from .write import write
 
 logger = logging.getLogger(__name__)
@@ -40,7 +40,7 @@ def _tool(name: str, fn: Callable[[dict], dict]) -> Callable[..., str]:
             payload = fn(args or {})
         except ToolError as exc:
             payload = exc.payload
-        except HomebridgeError as exc:
+        except (HomebridgeError, SettingsError) as exc:
             payload = {"error": str(exc)}
         except Exception as exc:  # never raise into the agent loop
             logger.exception("%s failed", name)
@@ -134,7 +134,7 @@ def slash_command(settings: Settings, raw_args: str) -> str:
                 f"{CONFIG_PATH}.url), then try again."
             )
         return _listing(settings, query)
-    except (HomebridgeError, ToolError) as exc:
+    except (HomebridgeError, SettingsError, ToolError) as exc:
         return f"Homebridge: {exc}"
     except Exception as exc:  # never raise into the agent loop
         logger.exception("/homebridge failed")

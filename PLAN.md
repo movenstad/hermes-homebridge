@@ -28,6 +28,7 @@ guessed.
 | 0.9.0 | TV inputs folded out of `hb_list_accessories` and `/homebridge` while their Television is listed, as in the UI. Still found by id and name; the Television detail lists them. Only covered by the fake server so far |
 | 0.10.0 | `fault: true` also from a sensor's `StatusActive` false, left out of listed values like `StatusFault`; `fault_note` names the signal; `hb_set_many` skips such sensors. Only covered by the fake server so far |
 | 0.10.1 | Connection hardening (#27): secrets only through Hermes' profile secret scope, no `os.environ` fallback; redirects and URLs with a login in them refused; answers capped at 8 MiB; answers of the wrong JSON shape are errors; a write is never resent after a 401; a malformed write answer is `unconfirmed`. README spells out what plain HTTP exposes. Only covered by the fake server so far |
+| 0.10.2 | Fail closed on settings (#28): a true/false setting that is not true or false, a filter list with an empty entry, a wrong type or an empty `room:`/`type:`, or a setting Hermes cannot read stops the call instead of falling back to a default. Room and name patterns now both require the UI layout. README says what hidden accessories still reveal. Only covered by the fake server so far |
 
 ## Next
 

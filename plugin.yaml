@@ -1,5 +1,5 @@
 name: hermes-homebridge
-version: 0.10.1
+version: 0.10.2
 manifest_version: 2
 api_version: 1
 description: "Control Homebridge (HomeKit) accessories from Hermes: list, read and set lights, switches, sensors, thermostats and more through the Homebridge UI API."
@@ -47,7 +47,7 @@ config_schema:
     type: list
     default: []
     label: "Hidden accessories"
-    description: "Patterns for accessories Hermes never sees. A name or id, room:<room> or type:<type>; * and ? work. For example *lamp*, room:Study, type:Lock Mechanism. Wins over the allow list."
+    description: "Patterns for accessories hidden from Hermes: left out of listings and refused by every tool. A name or id, room:<room> or type:<type>; * and ? work. For example *lamp*, room:Study, type:Lock Mechanism. Wins over the allow list."
   accessory_allowlist:
     type: list
     default: []

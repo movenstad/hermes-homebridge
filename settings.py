@@ -19,6 +19,18 @@ def set_hint(key: str) -> str:
     return f"hermes config set {CONFIG_PATH}.{key}"
 
 
+# The string forms a true/false setting accepts. ``hermes config set`` already turns true/yes/on
+# and false/no/off into booleans (hermes_cli/config_set_scalars.py), but YAML can keep quoted
+# ones as text, and "1"/"0" have been accepted as text before.
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off"}
+
+
+class SettingsError(Exception):
+    """A setting could not be read, or holds something the plugin cannot use. The call stops:
+    a guessed default could turn off a safety setting."""
+
+
 def _get_secret(name: str) -> Optional[str]:
     # The active profile's scope only. No os.environ fallback: under a multiplexing gateway it
     # could hand over another profile's credentials. Failures propagate and stop the call.
@@ -34,13 +46,37 @@ class Settings:
         self._ctx = ctx
 
     def _config(self, key: str, default: Any) -> Any:
+        """The setting, or ``default`` when it is not set. Hermes only warns at load time when
+        a value has the wrong type (hermes_cli/plugins_manifest.py, validate_config_schema),
+        so each property checks its own."""
         if self._ctx is None:
             return default
         try:
-            value = self._ctx.get_config(key, default=default)
-        except Exception:
-            return default
+            value = self._ctx.get_config(key, default=None)
+        except Exception as exc:
+            raise SettingsError(
+                f"Could not read the setting {CONFIG_PATH}.{key} ({exc}). Nothing is done until "
+                f"it can be read. Check the plugin settings in config.yaml."
+            ) from None
         return default if value is None else value
+
+    def _flag(self, key: str, default: bool) -> bool:
+        """A true/false setting. Anything else stops the call instead of guessing."""
+        value = self._config(key, default)
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            text = value.strip().lower()
+            if not text:
+                return default  # cleared, the same as not set
+            if text in _TRUE:
+                return True
+            if text in _FALSE:
+                return False
+        raise SettingsError(
+            f"{CONFIG_PATH}.{key} is {value!r}, which is not true or false (yes/no and on/off "
+            f"also work). Nothing is done until it is fixed: {set_hint(key)} true (or false)"
+        )
 
     @property
     def configured_url(self) -> str:
@@ -61,17 +97,11 @@ class Settings:
 
     @property
     def allow_unsecure(self) -> bool:
-        value = self._config("allow_unsecure_actions", False)
-        if isinstance(value, str):
-            return value.strip().lower() in {"1", "true", "yes", "on"}
-        return bool(value)
+        return self._flag("allow_unsecure_actions", False)
 
     @property
     def verify_ssl(self) -> bool:
-        value = self._config("verify_ssl", True)
-        if isinstance(value, str):
-            return value.strip().lower() not in {"0", "false", "no", "off"}
-        return bool(value)
+        return self._flag("verify_ssl", True)
 
     @property
     def ca_file(self) -> str:
@@ -81,13 +111,26 @@ class Settings:
     def list_setting(self, key: str) -> list[str]:
         """A list setting, such as the accessory filter's. ``hermes config set`` stores a
         string, so a string is split on commas; a YAML list stays as it is. Entries are
-        trimmed, empty ones dropped."""
+        trimmed. Not set, an empty list or an empty string is an empty list. Anything else
+        that gives no usable pattern stops the call: an allow list that silently became empty
+        would let everything through."""
         value = self._config(key, [])
         if isinstance(value, str):
-            value = value.split(",")
-        if not isinstance(value, (list, tuple)):
-            return []
-        return [str(v).strip() for v in value if v is not None and str(v).strip()]
+            value = value.split(",") if value.strip() else []
+        if not isinstance(value, list):
+            raise SettingsError(
+                f"{CONFIG_PATH}.{key} is a {type(value).__name__}, not a list of patterns. Nothing "
+                f"is done until it is fixed. Set it as a YAML list, or comma-separated with: "
+                f"{set_hint(key)} \"<pattern>, <pattern>\""
+            )
+        entries = [v.strip() if isinstance(v, str) else "" for v in value]
+        if not all(entries):
+            raise SettingsError(
+                f"{CONFIG_PATH}.{key} has an empty entry, or one that is not text, in {value!r}. "
+                f"Nothing is done until it is fixed. Remove the empty entry (a doubled or "
+                f"trailing comma) or quote the pattern."
+            )
+        return entries
 
     @property
     def timeout(self) -> float:
