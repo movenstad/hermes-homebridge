@@ -55,25 +55,37 @@ def apply_layout(layout: Any, accessories: list[Accessory]) -> list[str]:
     room setup. Rooms count once there are two or more; then accessories that are not placed
     anywhere sit in the default room, as in the UI. Otherwise this returns [] and sets no
     rooms.
+
+    Each layout entry goes to one accessory at most, as in the UI's findInLayout(). There the
+    first match in list order gets it. Here an accessory with the id in the entry goes first, so
+    a look-alike cannot take the room of the accessory that was put there.
     """
     rooms = [r for r in layout or [] if isinstance(r, dict) and r.get("name")]
     has_rooms = len(rooms) > 1 and any(r.get("services") for r in rooms)
     default = next((r for r in rooms if r.get("isDefault")), rooms[0] if rooms else None)
-    for acc in accessories:
-        room, entry = default, None
-        for r in rooms:
-            entry = next(
-                (e for e in r.get("services") or []
-                 if isinstance(e, dict) and e.get("name") and acc.is_layout_entry(e)),
+    entries = [(r, e) for r in rooms for e in r.get("services") or [] if isinstance(e, dict)]
+    name_ids = [e.get("nameBasedUniqueId") for _, e in entries]
+    free = [(r, e) for r, e in entries if e.get("name")]
+    unplaced = accessories
+    for by_id in (True, False):
+        waiting, unplaced = unplaced, []
+        for acc in waiting:
+            i = next(
+                (i for i, (_, e) in enumerate(free)
+                 if (acc.has_id(e.get("uniqueId")) or not by_id) and acc.is_layout_entry(e, name_ids)),
                 None,
             )
-            if entry:
-                room = r
-                break
-        if entry and str(entry.get("customName") or "").strip():
-            acc.ui_name = str(entry["customName"]).strip()
-        if has_rooms and room:
-            acc.room = str(room["name"])
+            if i is None:
+                unplaced.append(acc)
+                continue
+            room, entry = free.pop(i)
+            if str(entry.get("customName") or "").strip():
+                acc.ui_name = str(entry["customName"]).strip()
+            if has_rooms:
+                acc.room = str(room["name"])
+    if has_rooms:
+        for acc in unplaced:
+            acc.room = str(default["name"])
     return [str(r["name"]) for r in rooms] if has_rooms else []
 
 
@@ -148,10 +160,22 @@ class Home:
         if not accessory:
             raise ToolError({"error": "No accessory given. Pass its id or name."})
         if _UNIQUE_ID.match(accessory.lower()):
-            found = next((a for a in self.accessories if a.id == accessory.lower()), None)
+            uid = accessory.lower()
+            found = next((a for a in self.accessories if a.id == uid), None)
             if found:
                 return found
-            self._refuse_hidden(accessory, [a for a in self.hidden if a.id == accessory.lower()])
+            self._refuse_hidden(accessory, [a for a in self.hidden if a.id == uid])
+            old = [a for a in self.accessories if a.old_id == uid]
+            if old and not old[0].old_id_shared:
+                return old[0]
+            if old:
+                self.rooms()  # candidates show their room
+                raise ToolError({
+                    "error": f"{accessory} is an old id that several accessories had. Ask which one "
+                             f"is meant, then use its id.",
+                    "candidates": [a.row() for a in old],
+                })
+            self._refuse_hidden(accessory, [a for a in self.hidden if a.old_id == uid])
             raise ToolError({"error": f"No accessory with id {accessory}."})
         wanted = accessory.lower()
 

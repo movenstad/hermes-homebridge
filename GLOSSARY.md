@@ -8,6 +8,9 @@ Television, its speaker and each input (listings fold the inputs, see Folded). T
 `Accessory` class in `accessory.py`.
 _Avoid_: device (one device can be several accessories), service (only for the raw HAP term).
 
+**Old id**: the id an accessory had before Homebridge UI 5.30.2 (`legacyUniqueId`). It still finds
+the accessory and still works in the accessory filter. Answers always carry the current id.
+
 **Characteristic**: one value of an accessory, by its HAP type name, such as `On`,
 `Brightness` or `LockTargetState`.
 
@@ -28,7 +31,7 @@ Each one finds the accessory.
 
 **Fault**: `StatusFault` is 1, or a sensor's `StatusActive` is false (a missing `StatusActive`
 is no fault). The values are the last known ones and may be stale. HomeKit's
-"No Response" is not visible through the UI API, so no fault does not prove the device answers.
+"No Response" is not shown by the plugin, so no fault does not prove the device answers.
 
 **Write**: setting one characteristic on one accessory and reading it back, through `write()` in
 `write.py`. Every write goes through it. The value is checked against the characteristic's

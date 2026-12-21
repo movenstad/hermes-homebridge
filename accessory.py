@@ -8,6 +8,7 @@ the accessory goes by, and the list and detail forms the tools return.
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any, Optional
 
 # Values that only describe the service, not its state.
@@ -20,6 +21,10 @@ _HIDDEN_SERVICE_TYPES = {
     "ProtocolInformation", "LockManagement", "CameraRTPStreamManagement",
     "NFCAccess", "BridgedNode", "History",
 }
+
+# Serial numbers that do not say which device it is: HAP's default, or none at all (deviceSerial()
+# in the same file).
+_NO_SERIAL = (None, "", "Default-SerialNumber")
 
 # HAP plumbing with no meaning to a person: binary TLV blobs (transition setup, camera and
 # NFC config) and the transition counter that goes with them. Hidden everywhere.
@@ -76,13 +81,15 @@ class Accessory:
     """
 
     def __init__(self, raw: dict, room: str = "", ui_name: str = "",
-                 read_only_pattern: Optional[str] = None):
+                 read_only_pattern: Optional[str] = None, old_id_shared: bool = False):
         self.raw = raw
         self.room = room
         self.ui_name = ui_name
         # The read_only_accessories pattern that matched, set by Home from the accessory
         # filter. write() refuses every write while it is set.
         self.read_only_pattern = read_only_pattern
+        # Several services had this ``old_id``, so it does not say which one is meant.
+        self.old_id_shared = old_id_shared
 
     @property
     def read_only(self) -> bool:
@@ -91,10 +98,13 @@ class Accessory:
     @staticmethod
     def visible(services: Any) -> list["Accessory"]:
         """The services worth showing, as the UI's Accessories page shows them."""
+        found = [Accessory(s) for s in services or [] if isinstance(s, dict)]
+        old_ids = Counter(a.old_id for a in found)  # over every service, as the UI counts them
+        for acc in found:
+            acc.old_id_shared = old_ids[acc.old_id] > 1
         return [
-            Accessory(s) for s in services or []
-            if isinstance(s, dict) and not s.get("hidden") and s.get("uniqueId")
-            and s.get("type") not in _HIDDEN_SERVICE_TYPES
+            a for a in found
+            if not a.raw.get("hidden") and a.id and a.hap_type not in _HIDDEN_SERVICE_TYPES
         ]
 
     def refreshed(self, raw: Any) -> "Accessory":
@@ -102,13 +112,24 @@ class Accessory:
         read-only verdict."""
         if not isinstance(raw, dict):
             return self
-        return Accessory(raw, self.room, self.ui_name, self.read_only_pattern)
+        return Accessory(raw, self.room, self.ui_name, self.read_only_pattern, self.old_id_shared)
 
     # ---------------------------------------------------------------- identity
 
     @property
     def id(self) -> str:
         return str(self.raw.get("uniqueId") or "")
+
+    @property
+    def old_id(self) -> str:
+        """The id this service had before UI 5.30.2, "" when the UI does not send it. hap-client
+        5.4.0 and older built ids without separators, so two services could share one."""
+        return str(self.raw.get("legacyUniqueId") or "")
+
+    def has_id(self, uid: Any) -> bool:
+        """Its id, or its old id when no other service had the same one: the rule of the UI's
+        findService() (homebridge-config-ui-x 5.31, src/modules/accessories/accessories.service.ts)."""
+        return bool(uid) and (uid == self.id or (uid == self.old_id and not self.old_id_shared))
 
     @property
     def name(self) -> str:
@@ -141,21 +162,32 @@ class Accessory:
         accessory counts."""
         return self.hap_type == "InputSource" and tv.hap_type == "Television" and self.same_device(tv)
 
-    def is_layout_entry(self, entry: dict) -> bool:
-        """Same order as the UI's servicesMatch(): nameBasedUniqueId, uniqueId, then name fields."""
+    def is_layout_entry(self, entry: dict, name_ids: list) -> bool:
+        """The UI's servicesMatch() (homebridge-config-ui-x 5.31,
+        ui/src/app/core/accessories/accessories.service.ts). ``name_ids`` holds the
+        nameBasedUniqueId of every layout entry. It hashes no serial number, so plugs of the same
+        model share it.
+
+        Accepting an old id is our own addition. The UI does not rewrite the ids in a saved layout
+        when it is upgraded, only when a user changes the Accessories page."""
         raw = self.raw
-        bridge = (raw.get("instance") or {}).get("username")
-        uid = self.id
-        if raw.get("protocol") == "matter" or uid.startswith("matter:"):
-            return entry.get("uniqueId") == uid and entry.get("bridge") == bridge
-        if entry.get("nameBasedUniqueId") and raw.get("nameBasedUniqueId"):
-            return entry["nameBasedUniqueId"] == raw["nameBasedUniqueId"]
-        if uid and entry.get("uniqueId") == uid:
-            return True
-        return (
+        if entry.get("bridge") != (raw.get("instance") or {}).get("username"):
+            return False
+        if raw.get("protocol") == "matter" or self.id.startswith("matter:"):
+            return entry.get("uniqueId") == self.id
+        serial = (raw.get("accessoryInformation") or {}).get("Serial Number")
+        serials_known = entry.get("serial") not in _NO_SERIAL and serial not in _NO_SERIAL
+        if serials_known and entry["serial"] != serial:
+            return False
+        same_id = self.has_id(entry.get("uniqueId"))
+        name_id = entry.get("nameBasedUniqueId")
+        if name_id and raw.get("nameBasedUniqueId"):
+            return name_id == raw["nameBasedUniqueId"] and (
+                serials_known or same_id or name_ids.count(name_id) == 1
+            )
+        return same_id or (
             entry.get("name") == raw.get("serviceName")
-            and entry.get("serial") == (raw.get("accessoryInformation") or {}).get("Serial Number")
-            and entry.get("bridge") == bridge
+            and entry.get("serial") == serial
             and entry.get("uuid") == raw.get("uuid")
         )
 
@@ -199,8 +231,9 @@ class Accessory:
     def fault_note(self) -> str:
         """Why ``fault`` is true, "" when it is not. StatusFault 1 (general fault) wins over
         StatusActive false (an optional sensor characteristic; a missing one is no fault). These
-        are the only fault signals the UI API passes on: when a device does not answer at all
-        (HomeKit's "No Response"), hap-client keeps the last values without saying so."""
+        are the only fault signals read here. When a device does not answer at all (HomeKit's "No
+        Response"), the values are the last known ones. UI 5.29 does not say so. UI 5.31 does, as a
+        ``status`` per characteristic, which is not used yet."""
         if _int_or_none(self.value("StatusFault")) == 1:
             return _STATUS_FAULT_NOTE
         if _int_or_none(self.value("StatusActive")) == 0:
