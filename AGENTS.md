@@ -26,7 +26,6 @@ A Hermes Agent plugin that reads and controls Homebridge accessories through the
 | `tests/test_plugin.py` | Behaviour tests against the fake |
 | `tests/tls/` | Throwaway self-signed certificate for `localhost`, tests only |
 | `PLAN.md` | Roadmap |
-| `docs/release.md` | Review checklist before the repository goes public |
 | `GLOSSARY.md` | The words this project uses (accessory, home, room, write, guard) |
 
 ## Commands
