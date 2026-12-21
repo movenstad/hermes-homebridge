@@ -25,6 +25,7 @@ A Hermes Agent plugin that reads and controls Homebridge accessories through the
 | `tests/fake_homebridge.py` | Fake Homebridge UI API, mirrors homebridge-config-ui-x 5.29 |
 | `tests/test_plugin.py` | Behaviour tests against the fake |
 | `tests/tls/` | Throwaway self-signed certificate for `localhost`, tests only |
+| `assets/banner.jpg` | 1200x600 banner for the README and the catalog card |
 | `PLAN.md` | Roadmap |
 | `GLOSSARY.md` | The words this project uses (accessory, home, room, write, guard) |
 
@@ -105,6 +106,11 @@ say what kind of setup it was (Homebridge and UI versions, plugin type), not who
 
 Plain words and short sentences. No em dashes. Say what the user or agent should do, and say
 what is not known instead of guessing.
+
+In `README.md`, keep each paragraph and list item on one line. The Hermes marketplace shows
+the README from the pinned commit and keeps every line break, so a wrapped paragraph breaks
+mid-sentence there. It also drops raw HTML, which is why the banner is an `<img>` tag: GitHub
+shows it, and the marketplace shows the catalog `image` instead.
 
 ## Agent skills
 
