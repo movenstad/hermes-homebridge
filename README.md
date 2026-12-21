@@ -200,26 +200,6 @@ hermes config set plugins.entries.hermes-homebridge.settings.ca_file ~/homebridg
 hermes config set plugins.entries.hermes-homebridge.settings.verify_ssl false
 ```
 
-### Plain HTTP and other connection safeguards
-
-On an `http://` URL nothing is encrypted: the Homebridge UI password, the login token,
-accessory data and every command cross the network as plain text. That is the UI's default
-and fine on a home LAN you trust. Anywhere else (a shared network, a VPN you do not control,
-across the internet), use an `https://` URL as described above.
-
-The plugin also guards the connection on its own:
-
-- `HOMEBRIDGE_USERNAME`, `HOMEBRIDGE_PASSWORD` and `HOMEBRIDGE_URL` are read through Hermes'
-  secret scope for the active profile, never straight from the process environment. If Hermes
-  cannot read them, the call stops with an error.
-- A URL with a user name or password in it (`http://user:pass@host`) is refused. Put the login
-  in `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` instead.
-- Redirects are refused, so the login token never goes to another address. The UI API never
-  redirects. If something in front of it does, for example a proxy sending `http` to `https`,
-  set the URL it redirects to.
-- An answer larger than 8 MiB is refused. The accessory list is the largest answer, at about
-  2 KB per accessory.
-
 Restart the gateway (`systemctl --user restart hermes-gateway`) and try `/homebridge`. The
 same goes for updates: the gateway keeps the old plugin code loaded until it restarts, and a
 new session is not enough.
@@ -244,6 +224,28 @@ false (the sensor reports it is not working) turn into a `fault: true` flag
 | `accessory_denylist` | empty | Patterns for accessories Hermes never sees. See Limiting what Hermes can see and change. |
 | `accessory_allowlist` | empty | When set, Hermes sees only accessories matching these patterns. |
 | `read_only_accessories` | empty | Patterns for accessories Hermes can read but never change. `*` makes everything read-only. |
+
+## Connection safety
+
+On an `http://` URL nothing is encrypted: the Homebridge UI password, the login token,
+accessory data and every command cross the network as plain text. That is the UI's default
+and fine on a home LAN you trust. Anywhere else (a shared network, a VPN you do not control,
+across the internet), use an `https://` URL (see HTTPS under Install).
+
+The plugin also guards the connection on its own:
+
+- `HOMEBRIDGE_USERNAME`, `HOMEBRIDGE_PASSWORD` and `HOMEBRIDGE_URL` are read only through
+  Hermes' `get_secret`, which knows which profile a call belongs to. The plugin has no fallback
+  of its own. Hermes itself still reads the process environment in a single-profile setup, so
+  variables set there keep working. If Hermes cannot read a secret, the call stops with an
+  error.
+- A URL with a user name or password in it (`http://user:pass@host`) is refused. Put the login
+  in `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` instead.
+- Redirects are refused, so the login token never goes to another address. The UI API never
+  redirects. If something in front of it does, for example a proxy sending `http` to `https`,
+  set the URL it redirects to.
+- An answer larger than 8 MiB is refused. The accessory list is the largest answer, at about
+  2 KB per accessory.
 
 ## Limits
 

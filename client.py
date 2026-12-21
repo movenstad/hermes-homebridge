@@ -223,7 +223,7 @@ class HomebridgeClient:
                         self._token = None
                 raise HomebridgeError(
                     "Homebridge rejected the login token (HTTP 401), so the write was not sent. "
-                    "The plugin does not resend writes on its own. Send it again; the next call "
+                    "The plugin does not resend writes on its own. Send it again. The next call "
                     "logs in fresh.",
                     status=401,
                 ) from None
@@ -307,12 +307,13 @@ def connect(settings: Settings) -> HomebridgeClient:
     """A client for the current settings. Calls with the same settings share one client, so
     the login token is reused. Changed settings get a fresh client on the next call."""
     url, user, password = settings.url, settings.username, settings.password
-    if "@" in urllib.parse.urlsplit(normalize_url(url)).netloc:
-        # never echo the URL: the part before the @ is a password
+    # The whole URL, not urlsplit's netloc: a "/" or "#" in a password ends the netloc early.
+    # Never echo the URL, the part before the @ is a password.
+    if "@" in url:
         raise HomebridgeError(
-            "The Homebridge URL has a user name or password in it. Remove them from the url "
-            "setting and put the login in HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD in "
-            "~/.hermes/.env instead."
+            "The Homebridge URL has a user name or password in it. Put the login in "
+            "HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD in ~/.hermes/.env, and set the URL "
+            f"without it: {set_hint('url')} http://<host>:8581"
         )
     verify, ca_file, timeout = settings.verify_ssl, settings.ca_file, settings.timeout
     key = hashlib.sha256(

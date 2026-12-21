@@ -125,14 +125,14 @@ def slash_command(settings: Settings, raw_args: str) -> str:
     """/homebridge         -> every accessory, one line each, grouped by room if there are rooms
     /homebridge <name>  -> accessories whose name, type or room matches
     """
-    if not is_configured(settings):
-        return (
-            "Homebridge is not configured. Add HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD "
-            "to ~/.hermes/.env (or, for a UI without authentication, only set "
-            f"{CONFIG_PATH}.url), then try again."
-        )
     query = (raw_args or "").strip()
     try:
+        if not is_configured(settings):  # raises when Hermes cannot read the secrets
+            return (
+                "Homebridge is not configured. Add HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD "
+                "to ~/.hermes/.env (or, for a UI without authentication, only set "
+                f"{CONFIG_PATH}.url), then try again."
+            )
         return _listing(settings, query)
     except (HomebridgeError, ToolError) as exc:
         return f"Homebridge: {exc}"

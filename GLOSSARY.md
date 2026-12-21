@@ -35,7 +35,7 @@ is no fault). The values are the last known ones and may be stale. HomeKit's
 
 **Unconfirmed**: a write Homebridge took (it answered 2xx) without answering with the updated
 accessory, so the plugin cannot say whether the device changed. Not a success and not a
-failure; never sent again on its own.
+failure. Never sent again on its own.
 
 **Change**: one characteristic and the value to set it to, on one named accessory. A write
 carries out one change.

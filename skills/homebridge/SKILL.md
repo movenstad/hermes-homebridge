@@ -50,7 +50,7 @@ something else entirely. When you cannot tell whether an accessory is a light, a
 - If any name matches nothing or several accessories, nothing is written. Fix the names
   (pick candidates by id) and send the whole list again.
 - Otherwise each change gets a `status`: `done`, `failed` (with `error`), `unconfirmed`
-  (Homebridge took the write but did not confirm it; handle as above), `blocked` (the
+  (Homebridge took the write but did not confirm it, so handle it as above), `blocked` (the
   unlock/open/disarm guard, or `read_only: true`, see Rules), `skipped_fault` (the device
   reports a fault, so nothing was sent) or `not_started` (the call ran out of time; send just
   those again). `summary` counts them.

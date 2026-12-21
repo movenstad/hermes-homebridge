@@ -1139,6 +1139,8 @@ def test_secret_scope_failure_stops_the_call(server, secrets, monkeypatch):
 
     monkeypatch.setattr(sys.modules["agent.secret_scope"], "get_secret", unscoped)
     assert "no profile secret scope" in call(ctx, "hb_list_accessories")["error"]
+    assert "no profile secret scope" in ctx.commands["homebridge"]("")  # not "not configured"
+    assert ctx.tools["hb_set"][1]() is False  # check_fn never raises
     assert not fake.requests
 
 
@@ -1177,13 +1179,14 @@ def test_put_redirect_is_refused_and_not_repeated(server):
     assert len(puts(fake)) == 1 and other.requests == []
 
 
-def test_url_with_credentials_is_refused_without_echoing_them(server):
+@pytest.mark.parametrize("password", ["hunter2", "pa/ss#1?x"])
+def test_url_with_credentials_is_refused_without_echoing_them(server, password):
     fake, ctx = server()
-    ctx.config["url"] = f"http://hermes:hunter2@127.0.0.1:{fake.port}"
+    ctx.config["url"] = f"http://hermes:{password}@127.0.0.1:{fake.port}"
     out = call(ctx, "hb_list_accessories")
-    assert "user name or password" in out["error"] and "hunter2" not in out["error"]
+    assert "user name or password" in out["error"] and password not in out["error"]
     text = ctx.commands["homebridge"]("")
-    assert "user name or password" in text and "hunter2" not in text
+    assert "user name or password" in text and password not in text
     assert fake.requests == []
 
 
@@ -1240,16 +1243,22 @@ def test_malformed_put_answer_is_unconfirmed(server, answer):
     assert "did not confirm" in out["results"][0]["note"]
 
 
-def test_put_rejected_with_401_is_not_sent_again(server):
-    """The UI's AuthGuard answers 401 before the controller runs, so nothing was written; the
-    plugin still never resends a write on its own."""
+@pytest.mark.parametrize("applied", [False, True])
+def test_put_rejected_with_401_is_not_sent_again(server, applied):
+    """The UI's AuthGuard answers 401 before the controller runs, so nothing was written. The
+    plugin never resends a write on its own, not even if a 401 came after the write applied."""
     fake, ctx = server()
     uid = _svc(fake, "Living Room Lamp")["uniqueId"]
-    fake.answers[("PUT", f"/api/accessories/{uid}")] = (401, {"message": "Unauthorized", "statusCode": 401}, {})
+    unauthorized = (401, {"message": "Unauthorized", "statusCode": 401})
+    if applied:
+        fake.after_put = lambda s: unauthorized
+    else:
+        fake.answers[("PUT", f"/api/accessories/{uid}")] = (*unauthorized, {})
     out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
     assert "401" in out["error"] and "not sent" in out["error"] and "success" not in out
     assert len(puts(fake)) == 1 and fake.logins == 1
     fake.answers.clear()
+    fake.after_put = None
     out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
     assert out["success"] and fake.logins == 2  # the next call logs in fresh
 

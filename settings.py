@@ -100,7 +100,4 @@ class Settings:
 def is_configured(settings: Optional[Settings] = None) -> bool:
     """Credentials, or at least a URL: a UI without authentication needs no credentials."""
     settings = settings or Settings()
-    try:
-        return bool(settings.username and settings.password) or bool(settings.configured_url)
-    except Exception:
-        return False
+    return bool(settings.username and settings.password) or bool(settings.configured_url)
