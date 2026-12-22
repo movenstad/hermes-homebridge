@@ -12,10 +12,10 @@ import json
 import logging
 from typing import Any, Callable
 
-from .accessory_filter import ALLOW, DENY, AccessoryFilter
+from .accessory_filter import ALLOW, DENY, NO_ROOMS, AccessoryFilter
 from .batch import write_batch
 from .client import HomebridgeError, connect
-from .home import NO_ROOMS, Home, ToolError
+from .home import Home, ToolError
 from .settings import CONFIG_PATH, Settings, SettingsError, is_configured
 from .write import write
 

@@ -97,7 +97,9 @@ say what kind of setup it was (Homebridge and UI versions, plugin type), not who
 - Optional extras (rooms, UI names) must not break the basics. If the layout request fails,
   listing and switching still work. The one exception: while the accessory filter has a
   `room:` or name pattern (a name pattern can match a UI name), a failed or wrong-shaped layout
-  request fails the call, so nothing hidden or read-only by room or UI name slips through.
+  request fails the call, so nothing hidden or read-only by room or UI name slips through. For
+  the same reason a deny or read-only `room:` entry that fits no room stops the call
+  (`AccessoryFilter.check()`).
 - Settings fail closed. A setting Hermes cannot read, a true/false setting that is not true or
   false, or a filter list that is not valid raises `SettingsError` and stops the call. Never
   fall back to a default for a setting that guards something.

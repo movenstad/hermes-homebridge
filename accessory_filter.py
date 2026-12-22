@@ -18,7 +18,8 @@ characters, so ``[`` matches itself:
   (LockMechanism).
 - anything else matches the accessory id exactly, or any of its names as a glob.
 
-``check()`` stops the call when an entry cannot do its job in this home.
+``check()`` stops the call when a deny or read-only ``room:`` entry fits no room, or when an
+entry has an unknown prefix and is no name either.
 
 No I/O here: ``Home`` applies the filter, ``write()`` refuses read-only accessories.
 """
@@ -71,7 +72,7 @@ class _Pattern:
         self.kind, glob = (kind, rest) if kind in ("room", "type") else ("name", text)
         self.glob = glob.strip().lower().replace("[", "[[]")  # fnmatch reads [old] as a set
         # One word before a colon looks like a prefix, so it may be a misspelled one.
-        self.odd_prefix = self.kind == "name" and ":" in text and len(kind.split()) < 2
+        self.unknown_prefix = self.kind == "name" and ":" in text and len(kind.split()) < 2
 
     @property
     def is_id(self) -> bool:
@@ -132,7 +133,7 @@ class AccessoryFilter:
             if p.kind == "room" and p.setting != ALLOW and not any(map(p.fits_room, rooms)):
                 why = "matches no room, so it protects nothing. "
                 why += f"The rooms are: {', '.join(rooms)}." if rooms else NO_ROOMS
-            elif p.odd_prefix and accessories and not any(map(p.matches, accessories)):
+            elif p.unknown_prefix and accessories and not any(map(p.matches, accessories)):
                 why = (
                     "matches no accessory name, and the only prefixes are room: and type:. Use one "
                     "of those, as in room:Study or type:Lock*. If the colon is part of a name, "
