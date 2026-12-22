@@ -16,7 +16,7 @@ import math
 import re
 from typing import Any
 
-from .accessory import Accessory, normalize
+from .accessory import NOT_RESPONDING_NOTE, Accessory, normalize
 from .accessory_filter import READ_ONLY
 from .client import MAY_HAVE_CHANGED, HomebridgeClient, HomebridgeError, UnconfirmedWrite
 from .settings import set_hint
@@ -37,6 +37,10 @@ _UNSECURE_WRITES: dict[str, set] = {
 READ_BACK_NOTE = (
     "before/now are Homebridge's view of the device, as current as the device plugin's own "
     "status updates."
+)
+DIFFERS_NOTE = (
+    "differs: the read-back does not show the requested value. Do not report the change as done. "
+    "Read the accessory again, or say that it did not take."
 )
 
 
@@ -197,10 +201,10 @@ def write(
     allow_unsecure: bool,
 ) -> dict:
     """Set one characteristic and read it back. Returns the tool's answer for this accessory:
-    ``success`` with ``before`` and ``now``, ``unconfirmed`` when the write may have reached
-    Homebridge but no clear answer came back, or an ``error`` (``blocked`` and ``read_only`` by
-    the accessory filter, not writable, ``blocked`` by the guard, never sent, or refused by
-    Homebridge)."""
+    ``success`` with ``before`` and ``now`` (``differs`` when ``now`` is not the requested value),
+    ``unconfirmed`` when the write may have reached Homebridge but no clear answer came back, or an
+    ``error`` (``blocked`` and ``read_only`` by the accessory filter, not writable, ``blocked`` by
+    the guard, never sent, or refused by Homebridge)."""
     try:
         return write_and_read_back(client, acc, characteristic, value, allow_unsecure=allow_unsecure)[0]
     except Exception:
@@ -257,13 +261,23 @@ def write_and_read_back(
         return {"unconfirmed": True, **change, "note": str(exc)}, acc
     except HomebridgeError as exc:
         return {"error": str(exc), "accessory": acc.name, "id": acc.id, "characteristic": name}, acc
-    out = {
-        "success": True,
-        **change,
-        "note": READ_BACK_NOTE,
-        "now": updated.value(name),  # None for a write-only characteristic
-        "values": updated.state(),
-    }
+    values = updated.state()
+    silent = [t for t in updated.silent() if t == name or t in values]
+    if name in silent:
+        note = f"{name} did not respond to the read-back. {MAY_HAVE_CHANGED}"
+        out = {"unconfirmed": True, **change, "note": note}
+    elif updated.not_read_back(name):
+        note = f"The device plugin refused the write, or the read-back failed. {MAY_HAVE_CHANGED}"
+        out = {"unconfirmed": True, **change, "note": note}
+    else:
+        now = updated.value(name)  # None for a write-only characteristic
+        out = {"success": True, **change, "note": READ_BACK_NOTE, "now": now, "values": values}
+        if now is not None and now != change["requested"]:
+            out["differs"] = True
+            out["note"] += " " + DIFFERS_NOTE
+    if silent:
+        out["not_responding"] = silent
+        out["not_responding_note"] = NOT_RESPONDING_NOTE
     if updated.fault:
         out["fault"] = True
         out["fault_note"] = updated.fault_note

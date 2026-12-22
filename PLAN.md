@@ -5,7 +5,7 @@ work it describes.
 
 Goal: a plugin that works for any Homebridge setup, not just the one it was built on. Every
 statement about Homebridge behaviour is checked against source (homebridge-config-ui-x 5.29 and
-5.31, @homebridge/hap-client 5.3 and 5.6, HAP-NodeJS), not guessed.
+5.31, @homebridge/hap-client 5.3 to 5.6, HAP-NodeJS), not guessed.
 
 ## Done
 
@@ -33,6 +33,7 @@ statement about Homebridge behaviour is checked against source (homebridge-confi
 | 0.10.5 | Writes without a clear answer (#39): a timeout, a dropped connection, a broken answer, an HTTP 5xx or a bridge that does not answer the UI makes a write `unconfirmed`, not failed. An unexpected error stays with its change, so a batch always returns one result per change. Broken answers to reads are errors in plain words. Checked live on UI 5.31.0: normal single and batch writes still come back as done. The failures themselves are only covered by the fake server so far |
 | 0.10.6 | The exact name of a hidden accessory is refused (#37). Before, it could fall through to a visible accessory with a longer name and switch that one. Spaces around a Homebridge name no longer get it past the filter's name patterns. Checked live on UI 5.31.0, with accessories hidden by id: a service name and a UI name that 0.10.5 matched to another accessory are refused for reads, single writes and batches, and a visible accessory whose exact name is part of another's is still read and written. Names with spaces around them, configured names and the allow list are only covered by the fake server so far |
 | 0.10.7 | Two kinds of filter entries that protect nothing stop the call (#38): a `room:` entry in the deny or read-only list that fits no room, which changes what 0.8.0 did, and in all three lists an unknown prefix such as `rooms:` that is no accessory name either. The error names the entry, the setting and the fix. Brackets in patterns are ordinary characters. Checked live on UI 5.31.0: a misspelled room in the read-only list, which 0.10.6 accepted without a word, stops every tool and `/homebridge`; the right room makes only that room read-only; `rooms:` in the deny list stops every tool. A UI user without rooms, an unknown room in the deny list, an empty accessory list, and names with a colon or brackets are only covered by the fake server so far |
+| 0.11.0 | No Response and values that did not take (#40): `hb_set` flags `differs: true` like `hb_set_many`; `hb_get_accessory` and both write tools name silent characteristics in `not_responding` (UI 5.30.0 and later); a write whose own characteristic is silent, or was refused by the device plugin on UI 5.30.2 and later, is `unconfirmed`. Only covered by the fake server so far |
 
 ## Next
 
@@ -76,8 +77,8 @@ Rejected requests with their reasons are in `.out-of-scope/`.
   filter instead (`.out-of-scope/ui-layout-hidden-flag.md`, #16).
 - Matter accessories. `GET /api/accessories` lists HAP services only, and the UI controls
   Matter over its socket.
-- HomeKit "No Response" on UI 5.29. Its hap-client drops per-characteristic HAP status codes, so
-  a device that stops answering just keeps its last values. UI 5.31 sends a `status` per
-  characteristic when one accessory is read. The plugin does not use it yet. Only `StatusFault`
-  and a sensor's `StatusActive`, where a plugin sets them, are visible.
+- HomeKit "No Response" in listings, and anywhere on UI 5.29. The UI's accessory list has no
+  `status` (checked up to 5.31.0), so showing it would take one request per accessory. The
+  hap-client of UI 5.29 drops the status codes altogether. There only `StatusFault` and a sensor's
+  `StatusActive`, where a plugin sets them, are visible.
 - Apple Home names and rooms that never reach Homebridge.

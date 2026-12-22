@@ -32,8 +32,17 @@ accessory is renamed there (TVs and their inputs always have it).
 Each one finds the accessory.
 
 **Fault**: `StatusFault` is 1, or a sensor's `StatusActive` is false (a missing `StatusActive`
-is no fault). The values are the last known ones and may be stale. HomeKit's
-"No Response" is not shown by the plugin, so no fault does not prove the device answers.
+is no fault). The values are the last known ones and may be stale. The device reports this itself,
+so no fault does not prove that it answers. See Not responding.
+
+**Not responding**: a characteristic that did not answer when Homebridge read it, HomeKit's "No
+Response". Named in `not_responding` when one accessory is read or written, from Homebridge UI
+5.30.0. Listings never show it. Any value shown for it is not current: it is an old value or a
+HomeKit default. Separate from Fault.
+
+**Differs**: the read-back of a write has a value, and it is not the requested one. The write is
+still a success (`done` in a batch), since a slow accessory may be on its way, but it is not to be
+reported as done.
 
 **Write**: setting one characteristic on one accessory and reading it back, through `write()` in
 `write.py`. Every write goes through it. The value is checked against the characteristic's
@@ -41,7 +50,8 @@ format and limits first. A value that does not fit is never sent.
 
 **Unconfirmed**: a write that may have reached Homebridge without a clear answer coming back: a
 timeout, a dropped connection, a broken answer, an HTTP 5xx, a bridge that did not answer the
-Homebridge UI, a 2xx without the updated accessory, or an unexpected error in the plugin. The
+Homebridge UI, a 2xx without the updated accessory, a written characteristic that is not
+responding or (from UI 5.30.2) was not read back, or an unexpected error in the plugin. The
 plugin cannot say whether the device changed. Not a success and not a failure. Never sent again
 on its own.
 

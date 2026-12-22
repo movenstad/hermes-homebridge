@@ -19,8 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).parent))
 
 from fake_homebridge import (  # noqa: E402
-    BRIDGE_TIMED_OUT, HANG_UP, OTP_USERNAME, PASSWORD, REFUSED_PIN, TLS_CERT, USERNAME, FakeHomebridge,
-    layout_entry, outlet,
+    BRIDGE_TIMED_OUT, HANG_UP, OTP_USERNAME, PASSWORD, REFUSED_PIN, TLS_CERT, USERNAME, WRITE_ONLY,
+    FakeHomebridge, layout_entry, outlet,
 )
 
 
@@ -901,6 +901,171 @@ def test_set_many_reads_the_list_once(hb):
     fake.requests.clear()
     call(ctx, "hb_set_many", changes=[change("Kitchen Lamp", "On", False), change("Front Door", "LockTargetState", 1)])
     assert sum(1 for r in fake.requests if r == ("GET", "/api/accessories")) == 1
+
+
+# ------------------------------------------------------------------ no response, not taken
+
+both_write_tools = pytest.mark.parametrize("tool", ["hb_set", "hb_set_many"])
+LAMP = "Living Room Lamp"
+
+
+def write_with(ctx, tool, *args):
+    """One change through either write tool: its status in the words of a batch, the fields about
+    the change, and the whole answer."""
+    if tool == "hb_set":
+        out = call(ctx, tool, **change(*args))
+        return "done" if out.get("success") else "unconfirmed" if out.get("unconfirmed") else "failed", out, out
+    out = call(ctx, tool, changes=[change(*args)])
+    [result] = out["results"]
+    assert out["summary"] == {result["status"]: 1}
+    return result["status"], result, out
+
+
+@both_write_tools
+@pytest.mark.parametrize("upgraded", [False, True])
+@pytest.mark.parametrize("shown", [40, 29])  # still the old value, or one nobody asked for
+def test_a_value_that_did_not_take_is_flagged(hb, tool, upgraded, shown):
+    fake, ctx = hb
+    if upgraded:
+        fake.upgrade()
+    fake.after_put = lambda s: fake.set_value(LAMP, "Brightness", shown)
+    status, result, out = write_with(ctx, tool, LAMP, "Brightness", 30)
+    assert status == "done" and result["now"] == shown and result["differs"] is True
+    assert "Do not report" in out["note"]
+
+
+@both_write_tools
+@pytest.mark.parametrize("upgraded", [False, True])
+def test_a_value_that_took_has_no_extra_fields(hb, tool, upgraded):
+    fake, ctx = hb
+    if upgraded:
+        fake.upgrade()
+    status, result, out = write_with(ctx, tool, LAMP, "On", True)
+    assert status == "done" and result["now"] is True
+    assert not {"differs", "not_responding"} & set(result) and "not_responding_note" not in out
+    assert "Do not report" not in out["note"]
+
+
+@both_write_tools
+def test_a_refused_write_differs_on_ui_5_29(hb, tool):
+    fake, ctx = hb
+    fake.refused.add((LAMP, "On"))
+    status, result, _ = write_with(ctx, tool, LAMP, "On", True)
+    assert status == "done" and result["now"] is False and result["differs"] is True
+
+
+@both_write_tools
+@pytest.mark.parametrize("value", [True, False])  # False is what the lamp shows already
+def test_a_refused_write_is_unconfirmed_on_ui_5_31(hb, tool, value):
+    fake, ctx = hb
+    fake.upgrade()
+    fake.refused.add((LAMP, "On"))
+    status, result, _ = write_with(ctx, tool, LAMP, "On", value)
+    assert status == "unconfirmed" and "refused" in result["note"] and "Read the accessory" in result["note"]
+    assert result["requested"] is value and result.get("now") is None
+    assert not {"differs", "not_responding"} & set(result)
+
+
+@pytest.mark.parametrize("silent", [["Brightness"], ["On", "Brightness", "BrightnessChange", "Resource", "StatusFault"]])
+def test_reading_names_what_did_not_respond(hb, silent):
+    fake, ctx = hb
+    fake.silent.update((LAMP, typ) for typ in silent)
+    assert "not_responding" not in call(ctx, "hb_get_accessory", accessory=LAMP)  # UI 5.29 cannot tell
+    fake.upgrade()
+    out = call(ctx, "hb_get_accessory", accessory=LAMP)
+    assert out["not_responding"] == silent
+    assert "not current" in out["not_responding_note"] and "default" in out["not_responding_note"]
+    assert {c["type"]: c["value"] for c in out["characteristics"]}["Brightness"] == 40
+    assert "fault" not in out
+    # the list has no status, so nothing there can say it
+    rows = call(ctx, "hb_list_accessories")
+    assert "not_responding" not in json.dumps(rows)
+
+
+def test_what_responds_or_is_never_shown_is_not_named(hb):
+    fake, ctx = hb
+    fake.upgrade()
+    fake.silent.add(("Kitchen Lamp", "CharacteristicValueActiveTransitionCount"))
+    out = call(ctx, "hb_get_accessory", accessory="Kitchen Lamp")
+    assert "not_responding" not in out and "not_responding_note" not in out
+    out = call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False)
+    assert out["success"] and "not_responding" not in out
+
+
+@both_write_tools
+@pytest.mark.parametrize("value", [True, False])  # False is the old value
+def test_a_write_with_a_silent_read_back_is_unconfirmed(hb, tool, value):
+    fake, ctx = hb
+    fake.upgrade()
+    fake.silent.update({(LAMP, "On"), (LAMP, "Brightness")})
+    status, result, out = write_with(ctx, tool, LAMP, "On", value)
+    assert status == "unconfirmed" and "did not respond" in result["note"]
+    assert result["not_responding"] == ["On", "Brightness"] and out["not_responding_note"]
+    assert result.get("now") is None and "differs" not in result
+
+
+@both_write_tools
+def test_a_silent_name_is_unconfirmed_although_listings_leave_it_out(hb, tool):
+    fake, ctx = hb
+    fake.upgrade()
+    fake.silent.add(("Hallway Thermostat", "ConfiguredName"))
+    status, result, _ = write_with(ctx, tool, "Hallway Thermostat", "ConfiguredName", "Landing Heat")
+    assert status == "unconfirmed" and result["not_responding"] == ["ConfiguredName"]
+
+
+@both_write_tools
+def test_another_silent_characteristic_does_not_change_the_result(hb, tool):
+    fake, ctx = hb
+    fake.upgrade()
+    fake.silent.add((LAMP, "Brightness"))
+    status, result, out = write_with(ctx, tool, LAMP, "On", True)
+    assert status == "done" and result["now"] is True and "differs" not in result
+    assert result["not_responding"] == ["Brightness"] and "not current" in out["not_responding_note"]
+
+
+def test_set_many_goes_on_after_a_silent_read_back(hb):
+    fake, ctx = hb
+    fake.upgrade()
+    fake.silent.add((LAMP, "On"))
+    out = call(ctx, "hb_set_many", changes=[change(LAMP, "On", True), change(LAMP, "Brightness", 80)])
+    assert [r["status"] for r in out["results"]] == ["unconfirmed", "done"]
+    assert out["results"][1]["not_responding"] == ["On"] and len(puts(fake)) == 2
+
+
+@both_write_tools
+@pytest.mark.parametrize("silent, status", [("On", "unconfirmed"), ("Brightness", "failed")])
+def test_a_fault_and_a_silent_characteristic_are_both_reported(hb, tool, silent, status):
+    fake, ctx = hb
+    fake.upgrade()
+    fake.silent.add((LAMP, silent))
+    fake.after_put = lambda s: fake.set_value(LAMP, "StatusFault", 1)
+    got, result, out = write_with(ctx, tool, LAMP, "On", True)
+    # hb_set reports a fault next to success, a batch counts it as failed
+    assert got == ("done" if (tool, status) == ("hb_set", "failed") else status)
+    assert result["fault"] is True and "StatusFault 1" in out["fault_note"]
+    assert result["not_responding"] == [silent] and out["not_responding_note"]
+    out = call(ctx, "hb_get_accessory", accessory=LAMP)
+    assert out["fault"] is True and out["not_responding"] == [silent]
+
+
+@both_write_tools
+@pytest.mark.parametrize("ui", ["5.29", "5.30.0", "5.31"])
+def test_a_write_only_button_is_done(server, tool, ui):
+    fake, ctx = server(tv=True)
+    if ui == "5.31":
+        fake.upgrade()
+
+    def read_back_anyway(service):
+        # hap-client 5.4.0 (UI 5.30.0 and 5.30.1) reads a write-only characteristic after writing it.
+        # HAP-NodeJS answers that it cannot be read, and the UI returns the service right away.
+        service = copy.deepcopy(service)
+        next(c for c in service["serviceCharacteristics"] if c["type"] == "RemoteKey")["status"] = WRITE_ONLY
+        return 200, service
+
+    if ui == "5.30.0":
+        fake.after_put = read_back_anyway
+    status, result, _ = write_with(ctx, tool, "Den TV", "RemoteKey", 11)
+    assert status == "done" and not {"differs", "not_responding"} & set(result)
 
 
 # ------------------------------------------------------------------ accessory filter

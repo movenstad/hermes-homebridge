@@ -17,10 +17,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .accessory import Accessory
+from .accessory import NOT_RESPONDING_NOTE, Accessory
 from .client import clock
 from .home import Home, ToolError
-from .write import READ_BACK_NOTE, describe, unexpected, write_and_read_back
+from .write import DIFFERS_NOTE, READ_BACK_NOTE, describe, unexpected, write_and_read_back
 
 MAX_CHANGES = 20
 TIME_BUDGET_SECONDS = 300.0
@@ -130,10 +130,10 @@ def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
                 result = _result(acc, characteristic, value, "done")
                 result["now"] = out["now"]
                 if out.get("fault"):
-                    result.update(status="failed", error=READ_BACK_FAULT, fault=True)
-                    fault_notes[updated.fault_note] = None
-                elif result["now"] is not None and result["now"] != result["requested"]:
-                    result["differs"] = True
+                    result.update(status="failed", error=READ_BACK_FAULT)
+            result.update({k: out[k] for k in ("differs", "not_responding", "fault") if k in out})
+            if out.get("fault"):
+                fault_notes[out["fault_note"]] = None
         except Exception:
             out = unexpected(acc, characteristic, value)
             del out["unconfirmed"]
@@ -151,6 +151,10 @@ def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
             f"Hermes' time limit; each write makes Homebridge reload every accessory. Send the "
             f"not_started changes again in a new call."
         )
+    if any("differs" in r for r in results):
+        answer["note"] += " " + DIFFERS_NOTE
+    if any("not_responding" in r for r in results):
+        answer["not_responding_note"] = NOT_RESPONDING_NOTE
     if fault_notes:
         answer["fault_note"] = " ".join(fault_notes)
     answer["results"] = results
