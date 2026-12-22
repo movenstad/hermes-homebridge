@@ -148,7 +148,7 @@ These are refused by default, in `hb_set_many` as well as `hb_set`:
 - opening a motorised door or window (accessory type Door or Window). Partly open counts as open, so any `TargetPosition` other than `0` is refused, also when the door is already further open.
 - disarming a security system
 
-Locking, closing and arming always work. One setting allows all of the above. If Hermes should open windows but never unlock a lock, turn it on and put the lock on the read-only list (see Limiting what Hermes can see and change):
+The guard never stops locking, arming, closing a garage door or setting a door or window to `0`. One setting allows all of the above. If Hermes should open windows but never unlock a lock, turn it on and put the lock on the read-only list (see Limiting what Hermes can see and change):
 
 ```bash
 hermes config set plugins.entries.hermes-homebridge.settings.allow_unsecure_actions true

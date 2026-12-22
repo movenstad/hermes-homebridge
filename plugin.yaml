@@ -27,7 +27,7 @@ config_schema:
     type: bool
     default: false
     label: "Allow unlock, open and disarm"
-    description: "Lets the agent unlock locks, open garage doors, motorised doors and windows, and disarm security systems. Locking, closing and arming always work."
+    description: "Lets the agent unlock locks, open garage doors, motorised doors and windows, and disarm security systems. Locking, arming and closing fully do not need it."
   verify_ssl:
     type: bool
     default: true

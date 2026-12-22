@@ -33,8 +33,9 @@ _UNSECURE_WRITES: dict[str, set] = {
     "TargetDoorState": {0},
     "SecuritySystemTargetState": {3},
 }
-# TargetPosition is 0 (closed) to 100 (open). HAP-NodeJS ServiceDefinitions.ts has it on Door,
-# Window and WindowCovering. Anything but 0 opens the first two; blinds are not guarded.
+# TargetPosition is 0 to 100. HAP-NodeJS ServiceDefinitions.ts has it on Door, Window and
+# WindowCovering. Only 0 is closed (door.manage.component.html in homebridge-config-ui-x), so
+# anything else opens a Door or Window. Blinds are not guarded.
 _OPENING_SERVICES = {"Door", "Window"}
 
 READ_BACK_NOTE = (
@@ -96,8 +97,9 @@ def checked(value: Any, char: dict) -> Any:
             raise ValueError("must be a string")
         return value
     if fmt not in _INT_FORMATS and fmt != "float":
-        # a guarded characteristic with a format HAP never gives it: only a plain whole number
-        # goes through, even with unlocking allowed, since Homebridge might parse anything else
+        # a guarded characteristic (TargetPosition on blinds too) with a format HAP never gives
+        # it: only a plain whole number goes through, even with unlocking allowed, since
+        # Homebridge might parse anything else
         if char.get("type") in {*_UNSECURE_WRITES, "TargetPosition"} and (
             isinstance(value, bool) or not isinstance(value, (int, float))
             or not math.isfinite(value) or value != int(value)
