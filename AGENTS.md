@@ -89,8 +89,8 @@ say what kind of setup it was (Homebridge and UI versions, plugin type), not who
   last known ones. Do not explain single HAP status codes.
 - Every write goes through `write()` in `write.py` (`write_and_read_back()` is the same write,
   returning the updated accessory too), which holds the unlock/open/disarm guard
-  (`_UNSECURE_WRITES`). A new write path (a scene) goes through `write_batch()` or calls
-  `write()` per accessory. Never send a PUT from anywhere else.
+  (`_UNSECURE_WRITES`, `_OPENING_SERVICES`). A new write path (a scene) goes through
+  `write_batch()` or calls `write()` per accessory. Never send a PUT from anywhere else.
 - Pick accessories through `Home` (`find`, `select`), so a name or a room means the same thing
   in every tool, and the accessory filter covers every tool without code of its own. Build the
   `Home` with `AccessoryFilter.from_settings()`. Read service data through `Accessory`, not

@@ -67,7 +67,8 @@ written, and each change gets its own outcome.
 _Avoid_: bulk, group, scene (a scene is a saved, named batch).
 
 **Guard**: the refusal to unlock, open or disarm unless the user turned on
-`allow_unsecure_actions`. Part of every write.
+`allow_unsecure_actions`. Opening means opening a garage door, or setting a Door or Window to
+any position other than 0. Blinds and valves are not guarded. Part of every write.
 
 **Accessory filter**: the user's three lists of patterns (`accessory_denylist`,
 `accessory_allowlist`, `read_only_accessories`), built from the settings for each call. `Home`

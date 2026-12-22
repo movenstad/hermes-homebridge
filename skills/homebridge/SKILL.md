@@ -38,8 +38,8 @@ The `homebridge` toolset talks to the user's Homebridge UI API.
    back, for example a timeout, a dropped connection, or a device that refused the value or did
    not respond afterwards. The accessory may have changed. `note` says what happened. Tell the
    user the result is not confirmed, read the accessory with `hb_get_accessory`, and only send the
-   write again if the value still needs changing. Never resend a lock, garage door, valve or
-   button command without that check.
+   write again if the value still needs changing. Never resend a lock, door, garage door,
+   window, valve or button command without that check.
    An `error` means the change was refused or never sent, so nothing changed.
 
 ### Several changes: `hb_set_many`
@@ -189,9 +189,10 @@ is not a failure. If the device refuses the command, the result still looks the 
 
 ## Rules
 
-- Unlocking, opening a garage door and disarming are blocked by default. If the tool returns
-  `blocked: true`, tell the user and quote the config command from the error. Do not retry with a
-  different value to get around it.
+- Unlocking, opening a garage door, opening a Door or Window (any TargetPosition other than 0) and
+  disarming are blocked by default. Closing fully (0) is not, and neither are blinds (Window
+  Covering), unless the accessory is read-only. If the tool returns `blocked: true`, tell the user
+  and quote the config command from the error. Do not retry with a different value to get around it.
 - The user can limit what Hermes reaches (the accessory filter). Two kinds of refusal come
   from it, and both are the user's choice, not a fault:
   - Hidden: the error says the accessory "is excluded by the accessory filter". Hidden

@@ -87,7 +87,7 @@ hermes config set plugins.entries.hermes-homebridge.settings.verify_ssl false
 | Key under `plugins.entries.hermes-homebridge.settings` | Default | Meaning |
 |---|---|---|
 | `url` | empty | Homebridge UI address. Empty falls back to `HOMEBRIDGE_URL`, then `http://homebridge.local:8581`. |
-| `allow_unsecure_actions` | `false` | Allow unlock, open and disarm. See Safety. |
+| `allow_unsecure_actions` | `false` | Allow unlocking, opening doors, garage doors and windows, and disarming. See Safety. |
 | `verify_ssl` | `true` | Check the certificate of an `https://` URL. |
 | `ca_file` | empty | PEM certificate to trust for an `https://` URL, such as the UI's self-signed one. |
 | `timeout_seconds` | `25` | Per-request timeout. Listing can be slow with many child bridges. |
@@ -141,11 +141,26 @@ The tools leave out HAP plumbing: services the Homebridge UI hides too (Protocol
 
 ## Safety
 
-Unlocking a lock, opening a garage door and disarming a security system are refused by default, in `hb_set_many` as well as `hb_set`. Locking, closing and arming always work. To allow the rest:
+These are refused by default, in `hb_set_many` as well as `hb_set`:
+
+- unlocking a lock
+- opening a garage door
+- opening a motorised door or window (accessory type Door or Window). Partly open counts as open, so any `TargetPosition` other than `0` is refused, also when the door is already further open.
+- disarming a security system
+
+The guard never stops locking, arming, closing a garage door or setting a door or window to `0`. One setting allows all of the above. If Hermes should open windows but never unlock a lock, turn it on and put the lock on the read-only list (see Limiting what Hermes can see and change):
 
 ```bash
 hermes config set plugins.entries.hermes-homebridge.settings.allow_unsecure_actions true
 ```
+
+The guard goes by the accessory type and characteristic that Homebridge reports. It does not cover:
+
+- Valves. Setting `Active` to `1` opens one, irrigation included.
+- Blinds, curtains and shutters (type Window Covering).
+- A door, garage door or lock that its device plugin exposes as a switch or another type. The plugin cannot tell what a switch controls.
+
+If Hermes should not control one of those, put it in `read_only_accessories` or `accessory_denylist`.
 
 Before anything is sent, every value is checked against what the accessory reports for that characteristic: its format and, when given, min, max, step and valid values. A value that does not fit is refused with an error saying what does. That includes fractions for whole-number characteristics (`0.9` for a lock) and text with a number in front (`0abc`), which the Homebridge UI would read as `0`, an unlock. These are refused even with `allow_unsecure_actions` on.
 
@@ -205,7 +220,7 @@ Things to know:
 ## What the plugin does on your system
 
 - **Network.** It talks only to the Homebridge UI address you set (`http://homebridge.local:8581` when none is set). It calls no other service, sends no telemetry and never checks for updates.
-- **Devices.** `hb_set` and `hb_set_many` change real devices: lights, locks, garage doors, blinds, heating. The plugin asks for no confirmation of its own, the agent decides. Use the unlock guard (see Safety) and the read-only list to limit that.
+- **Devices.** `hb_set` and `hb_set_many` change real devices: lights, locks, doors, garage doors, windows, blinds, heating. The plugin asks for no confirmation of its own, the agent decides. Use the unlock guard (see Safety) and the read-only list to limit that.
 - **Credentials.** Hermes stores `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` in the `.env` of your Hermes profile. The plugin reads them, and `HOMEBRIDGE_URL`, only through Hermes' `get_secret`, which knows which profile a call belongs to. The plugin has no fallback of its own. Hermes itself still reads the process environment in a single-profile setup, so variables set there keep working. If Hermes cannot read a secret, the call stops with an error.
 - **Login token.** The token from the Homebridge UI stays in the gateway's memory and is never written to disk. The plugin logs in again before it expires.
 - **Files.** It reads the certificate file named in `ca_file`, when that is set, and nothing else outside its own code. It writes no files and keeps no state.
