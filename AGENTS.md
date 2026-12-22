@@ -104,8 +104,9 @@ say what kind of setup it was (Homebridge and UI versions, plugin type), not who
   the same reason a deny or read-only `room:` entry that fits no room stops the call
   (`AccessoryFilter.check()`).
 - Settings fail closed. A setting Hermes cannot read, a true/false setting that is not true or
-  false, or a filter list that is not valid raises `SettingsError` and stops the call. Never
-  fall back to a default for a setting that guards something.
+  false, a timeout that is not a number, or a filter list that is not valid raises
+  `SettingsError` and stops the call. Never fall back to a default for a setting that guards
+  something.
 
 ## Writing style for docs and the skill
 

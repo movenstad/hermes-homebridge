@@ -1420,7 +1420,7 @@ def test_room_entry_that_fits_a_room_is_accepted(hb, key):
     assert "error" in call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False)
     assert len(puts(fake)) == 1
     fake.services.clear()  # the rooms are still in the layout
-    assert "insecure mode" in call(ctx, "hb_list_accessories")["note"]
+    assert "returned no accessories" in call(ctx, "hb_list_accessories")["note"]
 
 
 def test_allow_list_with_an_unknown_room_explains_the_empty_list(hb):
@@ -1448,7 +1448,7 @@ def test_unknown_prefix_stops_every_call(hb, key, entry):
     # and so is the entry itself while Homebridge returns no accessories
     ctx.config[key] = ["type:Lock*", entry]
     fake.services.clear()
-    assert "insecure mode" in call(ctx, "hb_list_accessories")["note"]
+    assert "returned no accessories" in call(ctx, "hb_list_accessories")["note"]
 
 
 @pytest.mark.parametrize("entry", ["Lamp:Old", "lamp:*", "Reading:Lamp"])
@@ -1744,13 +1744,6 @@ def test_accessory_list_of_the_wrong_shape_is_an_error(server, payload):
     fake, ctx = server()
     fake.answers[("GET", "/api/accessories")] = (200, payload, {})
     assert "not the expected list" in call(ctx, "hb_list_accessories")["error"]
-
-
-def test_empty_accessory_list_is_still_valid(server):
-    fake, ctx = server()
-    fake.answers[("GET", "/api/accessories")] = (200, [], {})
-    out = call(ctx, "hb_list_accessories")
-    assert out["count"] == 0 and "insecure mode" in out["note"]
 
 
 def test_login_answer_of_the_wrong_shape_is_an_error(server):
@@ -2207,7 +2200,7 @@ class BrokenCtx(FakeCtx):
 
 
 @pytest.mark.parametrize("key", [
-    "url", "allow_unsecure_actions", "verify_ssl", "ca_file",
+    "url", "allow_unsecure_actions", "verify_ssl", "ca_file", "timeout_seconds",
     "accessory_denylist", "accessory_allowlist", "read_only_accessories",
 ])
 def test_a_setting_that_cannot_be_read_stops_the_call(server, key):
@@ -2504,3 +2497,143 @@ def test_old_layout_entry_without_a_name_based_id_matches_on_the_old_id(server):
     assert rooms_of(ctx, [lamp]) == ["Study"]
     fake.upgrade()
     assert rooms_of(ctx, [lamp]) == ["Study"]
+
+
+# ------------------------------------------------------------------ setup errors (#42)
+
+
+@pytest.mark.parametrize("value", [
+    "abc", "inf", "nan", float("inf"), float("nan"), True, False, [], [30], {"seconds": 30},
+    pytest.param(10**400, id="too big for a float"),
+])
+def test_invalid_timeout_stops_every_call(hb, value):
+    fake, ctx = hb
+    ctx.config["timeout_seconds"] = value
+    for error in errors_everywhere(ctx):
+        assert f"timeout_seconds is {value!r}, which is not a number" in error
+        assert "hermes config set plugins.entries.hermes-homebridge.settings.timeout_seconds 25" in error
+    assert fake.requests == []
+
+
+@pytest.mark.parametrize("value, seconds", [
+    (None, 25), ("", 25), (" ", 25), ("30", 30), (" 7.5 ", 7.5), (1, 3), (-5, 3), (100, 100), (1000, 100),
+])
+def test_timeout_is_kept_between_3_and_100_seconds(hb, value, seconds):
+    from hermes_homebridge.client import connect
+    from hermes_homebridge.settings import Settings
+    _, ctx = hb
+    ctx.config["timeout_seconds"] = value
+    assert connect(Settings(ctx)).timeout == seconds
+    assert call(ctx, "hb_list_accessories")["count"] == 5
+
+
+def test_set_many_counts_the_reads_toward_the_time_limit(hb, monkeypatch):
+    fake, ctx = hb
+    batch = sys.modules["hermes_homebridge.batch"]
+    now = [0]
+    monkeypatch.setattr(batch, "_now", lambda: now[0])
+
+    def slow_list():
+        now[0] = batch.TIME_BUDGET_SECONDS + 1
+        return 200, fake.services
+
+    fake.answers[("GET", "/api/accessories")] = slow_list
+    out = call(ctx, "hb_set_many", changes=[change("Kitchen Lamp", "On", False)])
+    assert out["summary"] == {"not_started": 1} and puts(fake) == []
+
+
+def test_login_errors_point_at_the_env_file_of_the_profile(server, secrets):
+    _, ctx = server()
+    texts = []
+    ctx.config["url"], url = "http://hermes:made-up@192.168.1.50:8581", ctx.config["url"]
+    texts += errors_everywhere(ctx)
+    ctx.config["url"] = url
+    del secrets["HOMEBRIDGE_PASSWORD"]
+    texts += errors_everywhere(ctx)
+    del secrets["HOMEBRIDGE_USERNAME"]
+    texts += errors_everywhere(ctx)
+    ctx.config["url"] = ""
+    not_configured = ctx.commands["homebridge"]("")
+    assert "not configured" in not_configured
+    for text in [*texts, not_configured]:
+        assert "HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD" in text
+        assert "`hermes config env-path`" in text and "~/.hermes" not in text
+        assert "made-up" not in text and PASSWORD not in text
+
+
+@pytest.mark.parametrize("config", [{}, {"accessory_denylist": ["room:Study", "rooms:Study", "lamp"]}])
+def test_empty_list_gives_the_same_message_everywhere(server, config):
+    fake, ctx = server(config)
+    lamp_id = _svc(fake, LAMP)["uniqueId"]
+    fake.services.clear()
+    texts = []
+    for args in ({}, {"query": "lamp"}, {"room": "Study"}):
+        out = call(ctx, "hb_list_accessories", **args)
+        assert out["count"] == 0 and out["accessories"] == [] and "error" not in out
+        texts.append(out["note"])
+    for name in (LAMP, lamp_id):
+        for out in (call(ctx, "hb_get_accessory", accessory=name),
+                    call(ctx, "hb_set", accessory=name, characteristic="On", value=True),
+                    call(ctx, "hb_set_many", changes=[change(name, "On", True)])):
+            assert set(out) == {"error"}
+            texts.append(out["error"])
+    texts += [ctx.commands["homebridge"](q).removeprefix("Homebridge: ") for q in ("", "lamp")]
+    assert len(set(texts)) == 1
+    assert "returned no accessories" in texts[0] and "open its Accessories page" in texts[0]
+    assert "insecure" not in texts[0]
+    assert puts(fake) == []
+
+
+def test_only_the_bridge_itself_is_not_an_empty_list(hb):
+    fake, ctx = hb
+    del fake.services[1:]
+    out = call(ctx, "hb_list_accessories")
+    assert out == {"count": 0, "accessories": [], "note": "Homebridge has no accessories to show."}
+    assert ctx.commands["homebridge"]("") == out["note"]
+    assert "No accessory matches" in call(ctx, "hb_get_accessory", accessory=LAMP)["error"]
+
+
+def test_insecure_mode_off_keeps_the_ui_message_and_says_where_to_turn_it_on(hb):
+    fake, ctx = hb
+    fake.insecure = False
+    for error in errors_everywhere(ctx):
+        assert "HTTP 400: Homebridge must be running in insecure mode to access accessories." in error
+        assert "Enable UI Accessory Control" in error and "Startup & Environment" in error
+    assert puts(fake) == []
+
+
+PIN = "123-45-678"
+
+
+@both_write_tools
+@pytest.mark.parametrize("pin", [PIN, "12345678"])
+def test_refused_pin_names_the_bridge_and_never_the_pin(server, tool, pin):
+    fake, ctx = server()
+    status, payload = REFUSED_PIN
+    assert PIN in payload["message"]
+    payload = {**payload, "message": payload["message"].replace(PIN, pin)}
+    fake.answers[("PUT", f"/api/accessories/{_svc(fake, LAMP)['uniqueId']}")] = (status, payload)
+    outcome, result, out = write_with(ctx, tool, LAMP, "On", True)
+    assert outcome == "failed"
+    assert "127.0.0.1:51826 refused the Homebridge pin" in result["error"]
+    assert "Check the pin" in result["error"] and "bridge.pin" in result["error"]
+    assert pin not in json.dumps(out)
+
+
+@pytest.mark.parametrize("answer", [
+    (400, {"message": f"Failed to control accessory: wrong pin {PIN}"}),
+    (400, {"message": [f"pin{PIN}", f"{PIN}."]}),
+    (429, {"message": f"Too many tries with {PIN}"}),
+    (500, {"message": f"Bridge refused {PIN}"}),
+])
+def test_anything_like_a_pin_is_masked_in_ui_errors(server, answer):
+    fake, ctx = server()
+    uid = _svc(fake, LAMP)["uniqueId"]
+    fake.answers[("PUT", f"/api/accessories/{uid}")] = fake.answers[("GET", f"/api/accessories/{uid}")] = answer
+    outs = [call(ctx, "hb_set", **change(LAMP, "On", True)),
+            call(ctx, "hb_set_many", changes=[change(LAMP, "On", True)]),
+            call(ctx, "hb_get_accessory", accessory=LAMP)]
+    fake.answers[("GET", "/api/accessories")] = answer
+    outs += [call(ctx, "hb_list_accessories"), ctx.commands["homebridge"]("")]
+    for out in outs:
+        assert PIN not in json.dumps(out) and "***-**-***" in json.dumps(out)

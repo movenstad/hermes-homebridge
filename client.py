@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import re
 import ssl
 import threading
 import time
@@ -29,7 +30,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Iterator, Optional
 
-from .settings import CONFIG_PATH, Settings, set_hint
+from .settings import CONFIG_PATH, ENV_HINT, Settings, set_hint
 
 try:  # advances through system suspend, unlike time.monotonic on some platforms
     from hermes_time import deadline_clock as clock
@@ -53,6 +54,9 @@ MAY_HAVE_CHANGED = (
 # src/index.ts, setCharacteristic() in 5.3.0). setAccessoryCharacteristic() in the UI's
 # accessories.service.ts passes the text on.
 _BRIDGE_UNCLEAR = "Failed to control accessory:"
+# That refusal, with the bridge's address. The text goes on with the pin the UI tried.
+_REFUSED_PIN = re.compile(r"Homebridge pin for (\S+) is set to")
+_LIKE_A_PIN = re.compile(r"[0-9]{3}-[0-9]{2}-[0-9]{3}")
 
 
 class HomebridgeError(Exception):
@@ -108,7 +112,7 @@ class HomebridgeClient:
             data = self._login_noauth()
         elif not self.username or not self.password:
             raise HomebridgeError(
-                "Only one of HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD is set in ~/.hermes/.env. "
+                f"Only one of HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD is set {ENV_HINT} "
                 "Set both, or neither if the Homebridge UI runs without authentication."
             )
         else:
@@ -132,7 +136,7 @@ class HomebridgeClient:
             if exc.status in (401, 403):
                 raise HomebridgeError(
                     "This Homebridge UI requires a login. Set HOMEBRIDGE_USERNAME and "
-                    "HOMEBRIDGE_PASSWORD in ~/.hermes/.env.",
+                    f"HOMEBRIDGE_PASSWORD {ENV_HINT}",
                     status=exc.status,
                 ) from None
             raise
@@ -357,7 +361,7 @@ def connect(settings: Settings) -> HomebridgeClient:
     if "@" in url:
         raise HomebridgeError(
             "The Homebridge URL has a user name or password in it. Put the login in "
-            "HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD in ~/.hermes/.env, and set the URL "
+            f"HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD {ENV_HINT} Then set the URL "
             f"without it: {set_hint('url')} http://<host>:8581"
         )
     verify, ca_file, timeout = settings.verify_ssl, settings.ca_file, settings.timeout
@@ -442,6 +446,18 @@ def _error_message(exc: urllib.error.HTTPError) -> tuple[str, bool]:
         unclear = unclear or exc.code == 400
     except Exception:
         pass
+    refused_pin = _REFUSED_PIN.search(detail)
+    if refused_pin:
+        return (
+            f"The bridge at {refused_pin[1]} refused the Homebridge pin. Check the pin "
+            "in Homebridge's config, set as bridge.pin or as _bridge.pin for a child bridge."
+        ), unclear
+    detail = _LIKE_A_PIN.sub("***-**-***", detail)
+    if exc.code == 400 and "running in insecure mode" in detail:  # loadAccessories() in the UI
+        detail += (
+            " Turn on \"Enable UI Accessory Control\" in the Homebridge UI, under Settings > "
+            "Startup & Environment, and restart Homebridge."
+        )
     if exc.code == 401:
         return "Homebridge rejected the login (check HOMEBRIDGE_USERNAME / HOMEBRIDGE_PASSWORD, and that the user has no 2FA).", False
     if exc.code == 403:

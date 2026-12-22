@@ -36,7 +36,7 @@ The tools are in the `homebridge` toolset. They show up once the plugin has a lo
 ## Requirements
 
 - Homebridge with the Homebridge UI. Tested against Homebridge 2.4.0 and 2.6.0, UI 5.29.0 and UI 5.31.0.
-- Homebridge in insecure mode, which accessory control in the UI needs anyway. It is the default for `hb-service` installs. Check under Homebridge UI > Settings.
+- Homebridge in insecure mode, which accessory control in the UI needs anyway. It is the default for `hb-service` installs. If it is off, turn on "Enable UI Accessory Control" in the Homebridge UI, under Settings > Startup & Environment, and restart Homebridge.
 - A Homebridge UI user for Hermes, unless the UI runs without authentication (`auth` set to `none`). A non-admin user is enough, since the accessory API needs no admin rights. The plugin cannot enter 2FA codes, so the user can't have 2FA set up.
 - Hermes Agent 1.0.8 or newer (will work on older versions, but not spent a lot of time testing them).
 - A network path from the Hermes host to the Homebridge UI, usually port 8581.
@@ -50,7 +50,7 @@ The tools are in the `homebridge` toolset. They show up once the plugin has a lo
    hermes plugins install movenstad/hermes-homebridge --enable
    ```
 
-   The installer asks for `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` and stores them in the `.env` of your Hermes profile. If the UI runs without authentication, leave both empty.
+   The installer asks for `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` and stores them in the `.env` of your Hermes profile, by default `~/.hermes/.env`. `hermes config env-path` prints the path (`hermes -p <profile> config env-path` for a named profile). If the UI runs without authentication, leave both empty.
 3. Point the plugin at your Homebridge UI. Without a URL it tries `http://homebridge.local:8581`. Use the IP address if `homebridge.local` does not resolve on the Hermes host:
 
    ```bash
@@ -90,7 +90,7 @@ hermes config set plugins.entries.hermes-homebridge.settings.verify_ssl false
 | `allow_unsecure_actions` | `false` | Allow unlocking, opening doors, garage doors and windows, and disarming. See Safety. |
 | `verify_ssl` | `true` | Check the certificate of an `https://` URL. |
 | `ca_file` | empty | PEM certificate to trust for an `https://` URL, such as the UI's self-signed one. |
-| `timeout_seconds` | `25` | Per-request timeout. Listing can be slow with many child bridges. |
+| `timeout_seconds` | `25` | Seconds to wait for the Homebridge UI to answer a request, from 3 to 100. A number below 3 counts as 3, one above 100 as 100. Listing can be slow with many child bridges. |
 | `accessory_denylist` | empty | Patterns for accessories hidden from Hermes. See Limiting what Hermes can see and change. |
 | `accessory_allowlist` | empty | When set, Hermes sees only accessories matching these patterns. |
 | `read_only_accessories` | empty | Patterns for accessories Hermes can read but never change. `*` makes everything read-only. |
@@ -101,7 +101,7 @@ hermes config set plugins.entries.hermes-homebridge.settings.verify_ssl false
 | `HOMEBRIDGE_PASSWORD` | That user's password. |
 | `HOMEBRIDGE_URL` | Homebridge UI address, used when the `url` setting is empty. |
 
-`allow_unsecure_actions` and `verify_ssl` take `true` or `false` (`yes`/`no` and `on`/`off` work as well). Any other value, or a setting Hermes cannot read, stops the call with an error instead of falling back to a default, so a typo never turns on unlocking or turns off certificate checks. The same goes for the three lists, see Limiting what Hermes can see and change. Settings apply on the next tool call, without a restart.
+`allow_unsecure_actions` and `verify_ssl` take `true` or `false` (`yes`/`no` and `on`/`off` work as well). Any other value, or a setting Hermes cannot read, stops the call with an error instead of falling back to a default, so a typo never turns on unlocking or turns off certificate checks. The same goes for a `timeout_seconds` that is not a number, and for the three lists, see Limiting what Hermes can see and change. Settings apply on the next tool call, without a restart.
 
 ## How it sees your home
 
@@ -133,7 +133,7 @@ An input is only folded while its Television is listed, in any room. If the acce
 - Every name is checked first. If one matches nothing or several accessories, nothing is written.
 - Then the changes run one after another, in the order given. Each one gets its own result (`done`, `failed`, `unconfirmed`, `blocked`, `skipped_fault` or `not_started`), and one failure does not stop the rest. `failed` means refused or never sent, or that the device reports a fault after the write. `unconfirmed` means it may have been sent, but no clear answer came back (see Limits). `differs: true` means Homebridge shows another value than the requested one after the write, so the agent should not report it as done. `hb_set` uses the same flag.
 - An accessory that reports a fault is skipped, since the write would likely not take effect.
-- At most 20 changes per call. Each write makes the Homebridge UI reload every accessory, so the tool starts no new write after 300 seconds and reports the rest as `not_started`. That keeps the call inside Hermes' default 420 second limit for a tool call.
+- At most 20 changes per call. Each write makes the Homebridge UI reload every accessory, so the tool starts no new write once the call has run for 300 seconds and reports the rest as `not_started`. With the 100 second limit on `timeout_seconds`, that normally leaves room for the last write inside Hermes' default 420 second limit for a tool call.
 
 ### What the tools leave out
 
@@ -233,9 +233,11 @@ The plugin also guards the connection on its own:
 - A URL with a user name or password in it (`http://user:pass@host`) is refused. Put the login in `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` instead.
 - Redirects are refused, so the login token never goes to another address. The UI API never redirects. If something in front of it does, for example a proxy sending `http` to `https`, set the URL it redirects to.
 - An answer larger than 8 MiB is refused. The accessory list is the largest answer, at about 2 KB per accessory.
+- When a bridge refuses the Homebridge pin, the UI's error text has that pin in it. The plugin names the bridge and leaves the pin out. Anything else in the UI's error texts with the shape of a pin (`123-45-678`) is masked.
 
 ## Limits
 
+- When Homebridge is stopped, restarting or unreachable from the UI, the UI answers with an empty accessory list and no reason. Every tool and `/homebridge` then say so, and nothing is written. Check in the UI that Homebridge is running, and open its Accessories page. After six failed reads in a row the UI forgets the bridge, and opening that page makes it search again. Restarting Homebridge from the UI does too. Then try again. The UI's log may show why, but by default it leaves out most connection problems.
 - HAP accessories only. Matter-only accessories are not in the REST API's control path.
 - No push events yet. Hermes reads state when asked, or on a cron schedule.
 - HomeKit's "No Response" only shows when one accessory is read or written, and only with Homebridge UI 5.30.0 or newer. `hb_get_accessory`, `hb_set` and `hb_set_many` then name the characteristics that did not answer in `not_responding`. The values shown for them are not current: they are old, or a HomeKit default such as 0 or `false`. The UI's accessory list does not say what did not answer, so `hb_list_accessories` and `/homebridge` can show such a value without a warning. Read the one accessory when it matters.
@@ -260,4 +262,4 @@ hermes plugins doctor . --ci
 
 CI runs the same three on every pull request: pytest on Python 3.11 to 3.14, and the plugin checks against a pinned hermes-agent commit.
 
-`tests/fake_homebridge.py` copies the request handling of homebridge-config-ui-x 5.29 (password and no-auth login, 2FA refusal, Bearer auth, the accessory list, room layouts, and the PUT type checks). It can also switch to the accessory ids of UI 5.31 and the status it sends per characteristic, with devices that do not answer or refuse a value. It can serve HTTPS with `tests/tls/`, a throwaway self-signed certificate for `localhost` made only for these tests. Tests can also make it answer with redirects, JSON of the wrong shape or oversized bodies, answer late, cut an answer off or drop the connection. Credentials reach the plugin through a stand-in for Hermes' `agent.secret_scope`, never through environment variables.
+`tests/fake_homebridge.py` copies the request handling of homebridge-config-ui-x 5.29 (password and no-auth login, 2FA refusal, Bearer auth, the accessory list, room layouts, and the PUT type checks). It can also switch to the accessory ids of UI 5.31 and the status it sends per characteristic, with devices that do not answer or refuse a value. It can serve HTTPS with `tests/tls/`, a throwaway self-signed certificate for `localhost` made only for these tests. Tests can also make it answer with redirects, JSON of the wrong shape or oversized bodies, answer as if insecure mode is off, answer late, cut an answer off or drop the connection. Credentials reach the plugin through a stand-in for Hermes' `agent.secret_scope`, never through environment variables.

@@ -22,6 +22,17 @@ logger = logging.getLogger(__name__)
 _UNIQUE_ID = re.compile(r"^[0-9a-f]{64}$")
 
 
+# loadAccessories() in the UI's accessories.service.ts answers [] when it could not load anything.
+# hap-client logs most of the reasons at debug level only, so the log is no more than a maybe.
+# After six failed reads in a row it also forgets the bridge (getAccessories()). It does not search
+# again by itself, but it does when the UI's Accessories page is opened (refreshInstances()).
+NOTHING_RETURNED = (
+    "The Homebridge UI returned no accessories at all. Homebridge may be stopped, restarting or "
+    "unreachable from the UI. Check in the Homebridge UI that Homebridge is running, and open its "
+    "Accessories page, which makes the UI search for it again. Then try again. Its log may show why."
+)
+
+
 def layout_needed(exc: Exception) -> str:
     return (
         f"The accessory filter has room: or name patterns, which can match a room or a name "
@@ -37,6 +48,13 @@ class ToolError(Exception):
     def __init__(self, payload: dict):
         super().__init__(payload.get("error", ""))
         self.payload = payload
+
+
+class NothingReturned(ToolError):
+    """The UI's accessory list is empty, which says nothing about the names asked for."""
+
+    def __init__(self):
+        super().__init__({"error": NOTHING_RETURNED})
 
 
 def apply_layout(layout: Any, accessories: list[Accessory]) -> list[str]:
@@ -96,6 +114,7 @@ class Home:
 
     def _everything(self) -> list[Accessory]:
         """Every accessory the UI shows, hidden ones included. One list request per Home.
+        Raises NothingReturned when the UI's list is empty.
 
         When a filter pattern can match on a room or a UI name, the layout is read first, so
         the filter sees what the tools will show. Without the layout such a pattern could let
@@ -104,7 +123,10 @@ class Home:
         fits nothing in this home can stop the call as well (``AccessoryFilter.check``).
         """
         if self._all is None:
-            accessories = Accessory.visible(self.client.list_services())
+            services = self.client.list_services()
+            if not services:
+                raise NothingReturned()
+            accessories = Accessory.visible(services)
             if self.filter.needs_layout:
                 try:
                     self._rooms = apply_layout(self.client.get_layout(), accessories)
