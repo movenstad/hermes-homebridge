@@ -2615,7 +2615,8 @@ def test_refused_pin_names_the_bridge_and_never_the_pin(server, tool, pin):
     fake.answers[("PUT", f"/api/accessories/{_svc(fake, LAMP)['uniqueId']}")] = (status, payload)
     outcome, result, out = write_with(ctx, tool, LAMP, "On", True)
     assert outcome == "failed"
-    assert "127.0.0.1:51826 refused the Homebridge pin" in result["error"] and "bridge.pin" in result["error"]
+    assert "127.0.0.1:51826 refused the Homebridge pin" in result["error"]
+    assert "Check the pin" in result["error"] and "bridge.pin" in result["error"]
     assert pin not in json.dumps(out)
 
 

@@ -449,8 +449,8 @@ def _error_message(exc: urllib.error.HTTPError) -> tuple[str, bool]:
     refused_pin = _REFUSED_PIN.search(detail)
     if refused_pin:
         return (
-            f"The bridge at {refused_pin[1]} refused the Homebridge pin. The pin is set in "
-            "Homebridge's config, as bridge.pin or as _bridge.pin for a child bridge."
+            f"The bridge at {refused_pin[1]} refused the Homebridge pin. Check the pin "
+            "in Homebridge's config, set as bridge.pin or as _bridge.pin for a child bridge."
         ), unclear
     detail = _LIKE_A_PIN.sub("***-**-***", detail)
     if exc.code == 400 and "running in insecure mode" in detail:  # loadAccessories() in the UI
