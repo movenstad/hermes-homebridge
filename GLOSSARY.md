@@ -32,17 +32,17 @@ accessory is renamed there (TVs and their inputs always have it).
 Each one finds the accessory.
 
 **Fault**: `StatusFault` is 1, or a sensor's `StatusActive` is false (a missing `StatusActive`
-is no fault). The values are the last known ones and may be stale. The device reports this itself,
-so no fault does not prove that it answers. See Not responding.
+is no fault). The other values may be stale. The device reports this itself, so no fault does not
+prove that it answers. A `StatusActive` that did not answer is no fault. See Not responding.
 
 **Not responding**: a characteristic that did not answer when Homebridge read it, HomeKit's "No
 Response". Named in `not_responding` when one accessory is read or written, from Homebridge UI
 5.30.0. Listings never show it. Any value shown for it is not current: it is an old value or a
 HomeKit default. Separate from Fault.
 
-**Differs**: the read-back of a write has a value, and it is not the requested one. The write is
-still a success (`done` in a batch), since a slow accessory may be on its way, but it is not to be
-reported as done.
+**Differs**: the read-back of a write has a value, and it is not the requested one. This does not
+change the result (a success, or `done` in a batch, unless there is a fault), since a slow accessory
+may be on its way. It is still not to be reported as done.
 
 **Write**: setting one characteristic on one accessory and reading it back, through `write()` in
 `write.py`. Every write goes through it. The value is checked against the characteristic's

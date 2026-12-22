@@ -227,7 +227,7 @@ class FakeHomebridge:
         self.after_put = None
         # (accessory, characteristic) pairs: ones the device does not answer reads for, and ones
         # whose writes the device plugin rejects.
-        self.silent: set[tuple[str, str]] = set()
+        self.not_responding: set[tuple[str, str]] = set()
         self.refused: set[tuple[str, str]] = set()
         self.sends_status = False  # upgrade() turns it on
         # Canned answers by (method, path): (status, payload, headers). A bytes payload is sent
@@ -284,16 +284,18 @@ class FakeHomebridge:
         legacy = [s for s in self.services if s.get("legacyUniqueId") == uid]
         return found or (legacy[0] if len(legacy) == 1 else None)
 
-    def refreshed(self, s):
+    def refreshed(self, s, listed=None):
         """The service as hap-client's refreshServiceCharacteristics() leaves it (src/index.ts):
         5.4.0 and later (UI 5.30.0) put a status on each characteristic that can be read, zero when
-        it answered. A silent one keeps the value it had. 5.3.0 (UI 5.29) drops the status. The
-        accessory list never goes through this."""
-        s = copy.deepcopy(s)
-        if self.sends_status:
-            for c in s["serviceCharacteristics"]:
-                if c["canRead"]:
-                    c["status"] = NO_RESPONSE if (s["serviceName"], c["type"]) in self.silent else 0
+        it answered. 5.3.0 (UI 5.29) drops the status. One that does not respond keeps the value it
+        had in ``listed``, the service before a write. The accessory list never goes through this."""
+        listed, s = listed or s, copy.deepcopy(s)
+        for c, had in zip(s["serviceCharacteristics"], listed["serviceCharacteristics"]):
+            answers = (s["serviceName"], c["type"]) not in self.not_responding
+            if not answers:
+                c["value"] = s["values"][c["type"]] = had["value"]
+            if self.sends_status and c["canRead"]:
+                c["status"] = 0 if answers else NO_RESPONSE
         return s
 
     def _handler(self):
@@ -421,9 +423,10 @@ class FakeHomebridge:
                     return self._send(200, s)
                 if c["format"] == "bool":
                     v = int(v)  # stored and read back from HAP as 1/0
+                listed = copy.deepcopy(s)
                 c["value"] = v
                 s["values"][c["type"]] = v
                 answer = fake.after_put(s) if fake.after_put else None
-                self._reply((200, fake.refreshed(s)) if answer is None else answer)
+                self._reply((200, fake.refreshed(s, listed)) if answer is None else answer)
 
         return Handler

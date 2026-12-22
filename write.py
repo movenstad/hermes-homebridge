@@ -262,8 +262,8 @@ def write_and_read_back(
     except HomebridgeError as exc:
         return {"error": str(exc), "accessory": acc.name, "id": acc.id, "characteristic": name}, acc
     values = updated.state()
-    silent = [t for t in updated.silent() if t == name or t in values]
-    if name in silent:
+    not_responding = [t for t in updated.not_responding() if t == name or t in values]
+    if name in not_responding:
         note = f"{name} did not respond to the read-back. {MAY_HAVE_CHANGED}"
         out = {"unconfirmed": True, **change, "note": note}
     elif updated.not_read_back(name):
@@ -275,8 +275,8 @@ def write_and_read_back(
         if now is not None and now != change["requested"]:
             out["differs"] = True
             out["note"] += " " + DIFFERS_NOTE
-    if silent:
-        out["not_responding"] = silent
+    if not_responding:
+        out["not_responding"] = not_responding
         out["not_responding_note"] = NOT_RESPONDING_NOTE
     if updated.fault:
         out["fault"] = True

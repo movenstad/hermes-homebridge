@@ -75,10 +75,10 @@ HB_SET = {
         "lights) use hb_set_many. Unlocking, opening garage doors and disarming alarms are "
         "blocked unless the user allowed them. Read-only accessories are always blocked. "
         "error means the change was refused or never sent. unconfirmed: true means it may have "
-        "been sent and no clear answer came back, so the accessory may have changed: read it "
-        "before sending it again. differs: true means the read-back does not show the requested "
-        "value, so do not report the change as done. not_responding names characteristics that "
-        "did not answer, so their values are not current."
+        "been sent and no clear answer came back, or the device refused it or did not respond. "
+        "The accessory may have changed: read it before sending it again. differs: true means the "
+        "read-back does not show the requested value, so do not report the change as done. "
+        "not_responding names characteristics that did not answer, so their values are not current."
     ),
     "parameters": {
         "type": "object",
@@ -114,9 +114,9 @@ HB_SET_MANY = {
         "and the problems come back. Otherwise the changes run in order, each with its own "
         "result: status done, failed (refused or never sent, or fault: true when the device "
         "reports a fault after the write), unconfirmed (it may have been sent, but no clear "
-        "answer came back, so the accessory may have changed; read it before sending it again), blocked "
-        "(unlock/open/disarm not allowed, or read_only: true for an accessory the user made "
-        "read-only), skipped_fault "
+        "answer came back, or the device refused it or did not respond, so the accessory may have "
+        "changed; read it before sending it again), blocked (unlock/open/disarm not allowed, or "
+        "read_only: true for an accessory the user made read-only), skipped_fault "
         "(the device reports a fault, so no write was sent) or not_started (time ran out; send "
         "those again). differs: true means the read-back does not show the requested value, "
         "so do not report that change as done. not_responding names characteristics that did not "

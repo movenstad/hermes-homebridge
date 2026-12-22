@@ -966,14 +966,14 @@ def test_a_refused_write_is_unconfirmed_on_ui_5_31(hb, tool, value):
     assert not {"differs", "not_responding"} & set(result)
 
 
-@pytest.mark.parametrize("silent", [["Brightness"], ["On", "Brightness", "BrightnessChange", "Resource", "StatusFault"]])
-def test_reading_names_what_did_not_respond(hb, silent):
+@pytest.mark.parametrize("types", [["Brightness"], ["On", "Brightness", "BrightnessChange", "Resource", "StatusFault"]])
+def test_reading_names_what_did_not_respond(hb, types):
     fake, ctx = hb
-    fake.silent.update((LAMP, typ) for typ in silent)
+    fake.not_responding.update((LAMP, typ) for typ in types)
     assert "not_responding" not in call(ctx, "hb_get_accessory", accessory=LAMP)  # UI 5.29 cannot tell
     fake.upgrade()
     out = call(ctx, "hb_get_accessory", accessory=LAMP)
-    assert out["not_responding"] == silent
+    assert out["not_responding"] == types
     assert "not current" in out["not_responding_note"] and "default" in out["not_responding_note"]
     assert {c["type"]: c["value"] for c in out["characteristics"]}["Brightness"] == 40
     assert "fault" not in out
@@ -985,7 +985,7 @@ def test_reading_names_what_did_not_respond(hb, silent):
 def test_what_responds_or_is_never_shown_is_not_named(hb):
     fake, ctx = hb
     fake.upgrade()
-    fake.silent.add(("Kitchen Lamp", "CharacteristicValueActiveTransitionCount"))
+    fake.not_responding.add(("Kitchen Lamp", "CharacteristicValueActiveTransitionCount"))
     out = call(ctx, "hb_get_accessory", accessory="Kitchen Lamp")
     assert "not_responding" not in out and "not_responding_note" not in out
     out = call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False)
@@ -994,10 +994,10 @@ def test_what_responds_or_is_never_shown_is_not_named(hb):
 
 @both_write_tools
 @pytest.mark.parametrize("value", [True, False])  # False is the old value
-def test_a_write_with_a_silent_read_back_is_unconfirmed(hb, tool, value):
+def test_a_write_that_does_not_respond_is_unconfirmed(hb, tool, value):
     fake, ctx = hb
     fake.upgrade()
-    fake.silent.update({(LAMP, "On"), (LAMP, "Brightness")})
+    fake.not_responding.update({(LAMP, "On"), (LAMP, "Brightness")})
     status, result, out = write_with(ctx, tool, LAMP, "On", value)
     assert status == "unconfirmed" and "did not respond" in result["note"]
     assert result["not_responding"] == ["On", "Brightness"] and out["not_responding_note"]
@@ -1005,47 +1005,60 @@ def test_a_write_with_a_silent_read_back_is_unconfirmed(hb, tool, value):
 
 
 @both_write_tools
-def test_a_silent_name_is_unconfirmed_although_listings_leave_it_out(hb, tool):
+def test_a_name_that_does_not_respond_is_unconfirmed_although_listings_leave_it_out(hb, tool):
     fake, ctx = hb
     fake.upgrade()
-    fake.silent.add(("Hallway Thermostat", "ConfiguredName"))
-    status, result, _ = write_with(ctx, tool, "Hallway Thermostat", "ConfiguredName", "Landing Heat")
+    fake.not_responding.add(("Hallway Thermostat", "ConfiguredName"))
+    status, result, _ = write_with(ctx, tool, "Hallway Thermostat", "ConfiguredName", "Upstairs Heat")
     assert status == "unconfirmed" and result["not_responding"] == ["ConfiguredName"]
 
 
 @both_write_tools
-def test_another_silent_characteristic_does_not_change_the_result(hb, tool):
+def test_another_one_not_responding_does_not_change_the_result(hb, tool):
     fake, ctx = hb
     fake.upgrade()
-    fake.silent.add((LAMP, "Brightness"))
+    fake.not_responding.add((LAMP, "Brightness"))
     status, result, out = write_with(ctx, tool, LAMP, "On", True)
     assert status == "done" and result["now"] is True and "differs" not in result
     assert result["not_responding"] == ["Brightness"] and "not current" in out["not_responding_note"]
 
 
-def test_set_many_goes_on_after_a_silent_read_back(hb):
+def test_set_many_goes_on_when_one_does_not_respond(hb):
     fake, ctx = hb
     fake.upgrade()
-    fake.silent.add((LAMP, "On"))
+    fake.not_responding.add((LAMP, "On"))
     out = call(ctx, "hb_set_many", changes=[change(LAMP, "On", True), change(LAMP, "Brightness", 80)])
     assert [r["status"] for r in out["results"]] == ["unconfirmed", "done"]
     assert out["results"][1]["not_responding"] == ["On"] and len(puts(fake)) == 2
 
 
 @both_write_tools
-@pytest.mark.parametrize("silent, status", [("On", "unconfirmed"), ("Brightness", "failed")])
-def test_a_fault_and_a_silent_characteristic_are_both_reported(hb, tool, silent, status):
+@pytest.mark.parametrize("typ, status", [("On", "unconfirmed"), ("Brightness", "failed")])
+def test_a_fault_and_not_responding_are_both_reported(hb, tool, typ, status):
     fake, ctx = hb
     fake.upgrade()
-    fake.silent.add((LAMP, silent))
+    fake.not_responding.add((LAMP, typ))
     fake.after_put = lambda s: fake.set_value(LAMP, "StatusFault", 1)
     got, result, out = write_with(ctx, tool, LAMP, "On", True)
     # hb_set reports a fault next to success, a batch counts it as failed
     assert got == ("done" if (tool, status) == ("hb_set", "failed") else status)
     assert result["fault"] is True and "StatusFault 1" in out["fault_note"]
-    assert result["not_responding"] == [silent] and out["not_responding_note"]
+    assert result["not_responding"] == [typ] and out["not_responding_note"]
     out = call(ctx, "hb_get_accessory", accessory=LAMP)
-    assert out["fault"] is True and out["not_responding"] == [silent]
+    assert out["fault"] is True and out["not_responding"] == [typ]
+
+
+def test_a_status_active_that_does_not_respond_is_no_fault(hb):
+    fake, ctx = hb
+    fake.upgrade()
+    fake.set_value("Office Temperature", "StatusActive", 0)
+    assert call(ctx, "hb_get_accessory", accessory="Office Temperature")["fault"] is True
+    # false is also HomeKit's default for a bool, so without an answer it says nothing
+    fake.not_responding.add(("Office Temperature", "StatusActive"))
+    out = call(ctx, "hb_get_accessory", accessory="Office Temperature")
+    assert "fault" not in out and out["not_responding"] == ["StatusActive"]
+    [row] = call(ctx, "hb_list_accessories", query="Office Temperature")["accessories"]
+    assert row["fault"] is True  # the list has no status, so it cannot tell
 
 
 @both_write_tools

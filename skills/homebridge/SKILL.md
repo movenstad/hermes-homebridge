@@ -73,22 +73,23 @@ something else entirely. When you cannot tell whether an accessory is a light, a
 `fault: true` means the device reports StatusFault 1, or a sensor reports StatusActive false.
 `fault_note` says which. StatusFault 1 with Hue and many other plugins means unreachable,
 often a wall switch or a power cut. StatusActive false means the sensor is not working. Either
-way its On, Brightness, temperature and other values are the last known ones: say the device
-is unreachable or not working instead of reporting them as current, and do not count a write
-to it as done.
+way its On, Brightness, temperature and other values may be stale: say the device is
+unreachable or not working instead of reporting them as current, and do not count a write to it
+as done.
 
 `not_responding` in an answer from `hb_get_accessory`, `hb_set` or `hb_set_many` lists the
 characteristics that did not answer Homebridge ("No Response" in Apple Home). Any value shown for
 them is not current: it is an old value or a HomeKit default such as 0 or false. Never report one
 as a reading. Say the device does not respond, and suggest checking its power, battery or
-connection. Characteristics that are not on the list did answer, so use those as usual. A write
-is `unconfirmed` when its own characteristic is on the list. When only others are, its result
-stands. `fault` is separate: that is the device reporting a problem itself.
+connection. Use the characteristics that are not on the list as usual. A write is `unconfirmed`
+when its own characteristic is on the list. When only others are, its result stands. `fault` is
+separate: that is the device reporting a problem itself.
 
-Listings never have `not_responding`, and a silent accessory can show such a default there. When
-it matters, for example whether a door is locked, read that one accessory with `hb_get_accessory`.
-Homebridge UI 5.29 cannot say it at all. So without the flag or the list, values can still be
-stale. If a value looks wrong or a change did not take, say that and suggest a look.
+Listings never have `not_responding`, and an accessory that does not respond can show such a
+default there. When it matters, for example whether a door is locked, read that one accessory with
+`hb_get_accessory`. Homebridge UI versions before 5.30.0 cannot say it at all. So without the flag
+or the list, values can still be stale. If a value looks wrong or a change did not take, say that
+and suggest a look.
 
 Use `hb_get_accessory` before writing something unusual, to read min, max, step and valid values.
 A value outside them, a fraction for a whole-number characteristic, or the wrong type (a number
