@@ -86,10 +86,11 @@ when its own characteristic is on the list. When only others are, its result sta
 separate: that is the device reporting a problem itself.
 
 Listings never have `not_responding`, and an accessory that does not respond can show such a
-default there. When it matters, for example whether a door is locked, read that one accessory with
-`hb_get_accessory`. Homebridge UI versions before 5.30.0 cannot say it at all. So without the flag
-or the list, values can still be stale. If a value looks wrong or a change did not take, say that
-and suggest a look.
+default there. The `before` of a write can come from one too, so do not report it as the earlier
+state when the write is `unconfirmed`. When it matters, for example whether a door is locked, read
+that one accessory with `hb_get_accessory`. Homebridge UI versions before 5.30.0 cannot say it at
+all. So without the flag or the list, values can still be stale. If a value looks wrong or a
+change did not take, say that and suggest a look.
 
 Use `hb_get_accessory` before writing something unusual, to read min, max, step and valid values.
 A value outside them, a fraction for a whole-number characteristic, or the wrong type (a number
