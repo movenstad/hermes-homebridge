@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).parent))
 
 from fake_homebridge import (  # noqa: E402
-    OTP_USERNAME, PASSWORD, TLS_CERT, USERNAME, FakeHomebridge, layout_entry,
+    OTP_USERNAME, PASSWORD, TLS_CERT, USERNAME, FakeHomebridge, layout_entry, outlet,
 )
 
 
@@ -1559,3 +1559,231 @@ def test_docs_do_not_promise_hidden_accessories_leave_no_trace():
         assert "never sees" not in path.read_text().lower(), path
     readme = ROOT / "README.md"
     assert "Hidden does not mean secret" in readme.read_text()
+
+
+# ------------------------------------------------------------------ ids and rooms after a UI upgrade
+
+
+def upgrade(fake):
+    """Upgrade the fake to UI 5.31; returns the ids from before, by name."""
+    old = {s["serviceName"]: s["uniqueId"] for s in fake.services}
+    fake.upgrade()
+    return old
+
+
+def add_twins(fake, *serials):
+    """Two plugs of the same model. Accessory 1 service 18 and accessory 11 service 8 also got
+    the same id from hap-client 5.4.0 and older, so use aids 21 and 22 unless a test wants that."""
+    twins = [outlet(21 + i, 8, serial) for i, serial in enumerate(serials)]
+    assert twins[0]["nameBasedUniqueId"] == twins[1]["nameBasedUniqueId"]
+    fake.services += twins
+    return twins
+
+
+def add_twins_sharing_an_old_id(fake):
+    twins = [outlet(1, 18, "PLUG-1"), outlet(11, 8, "PLUG-2")]
+    fake.services += twins
+    old = twins[0]["uniqueId"]
+    assert twins[1]["uniqueId"] == old
+    fake.upgrade()
+    assert twins[0]["uniqueId"] != twins[1]["uniqueId"]
+    return old, twins
+
+
+def place(fake, lounge, study):
+    fake.layouts[USERNAME] = [
+        {"name": "Default Room", "isDefault": True, "services": []},
+        {"name": "Lounge", "services": lounge},
+        {"name": "Study", "services": study},
+    ]
+
+
+def rooms_of(ctx, services):
+    rows = {a["id"]: a for a in call(ctx, "hb_list_accessories")["accessories"]}
+    return [rows[s["uniqueId"]]["room"] for s in services]
+
+
+@pytest.mark.parametrize("saved", ["old", "new"])
+def test_id_on_the_deny_list_hides_after_the_upgrade(server, saved):
+    fake, ctx = server()
+    old = upgrade(fake)["Kitchen Lamp"]
+    new = _svc(fake, "Kitchen Lamp")["uniqueId"]
+    ctx.config["accessory_denylist"] = [old if saved == "old" else new]
+    out = call(ctx, "hb_list_accessories")
+    assert "Kitchen Lamp" not in [a["name"] for a in out["accessories"]] and out["hidden_by_filter"] == 1
+    for asked in (old, new, "Kitchen Lamp"):
+        for out in (call(ctx, "hb_get_accessory", accessory=asked),
+                    call(ctx, "hb_set", accessory=asked, characteristic="On", value=True)):
+            assert "excluded by the accessory filter" in out["error"] and "accessory_denylist" in out["error"]
+        assert "error" in call(ctx, "hb_set_many", changes=[change(asked, "On", True)])
+    assert puts(fake) == []
+    assert not any(old in path or new in path for _, path in fake.requests)
+
+
+@pytest.mark.parametrize("saved", ["old", "new"])
+def test_id_on_the_read_only_list_protects_after_the_upgrade(server, saved):
+    fake, ctx = server()
+    old = upgrade(fake)["Kitchen Lamp"]
+    new = _svc(fake, "Kitchen Lamp")["uniqueId"]
+    ctx.config["read_only_accessories"] = [old if saved == "old" else new]
+    rows = {a["name"]: a for a in call(ctx, "hb_list_accessories")["accessories"]}
+    assert [n for n, a in rows.items() if a.get("read_only")] == ["Kitchen Lamp"]
+    fake.requests.clear()
+    assert call(ctx, "hb_get_accessory", accessory=old)["read_only"] is True
+    for asked in (old, new, "Kitchen Lamp"):
+        assert "read_only_accessories" in call(ctx, "hb_set", accessory=asked, characteristic="On", value=True)["error"]
+    assert puts(fake) == []
+    call(ctx, "hb_set_many", changes=[change(old, "On", True), change("Living Room Lamp", "On", True)])
+    assert puts(fake) == ["/api/accessories/" + _svc(fake, "Living Room Lamp")["uniqueId"]]
+
+
+@pytest.mark.parametrize("saved", ["old", "new"])
+def test_id_on_the_allow_list_shows_after_the_upgrade(server, saved):
+    fake, ctx = server()
+    old = upgrade(fake)["Kitchen Lamp"]
+    new = _svc(fake, "Kitchen Lamp")["uniqueId"]
+    ctx.config["accessory_allowlist"] = [old if saved == "old" else new]
+    fake.requests.clear()
+    assert call(ctx, "hb_set", accessory=old, characteristic="On", value=True)["success"]
+    assert ("GET", "/api/accessories/layout") not in fake.requests  # ids need no layout
+    assert [a["name"] for a in call(ctx, "hb_list_accessories")["accessories"]] == ["Kitchen Lamp"]
+    assert "error" in call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
+    assert call(ctx, "hb_get_accessory", accessory=old)["id"] == new
+    changes = [change(old, "On", False)]
+    assert call(ctx, "hb_set_many", changes=changes)["results"][0]["id"] == new
+    assert puts(fake) == [f"/api/accessories/{new}"] * 2
+
+
+def test_old_id_finds_the_accessory_and_answers_use_the_new_one(server):
+    fake, ctx = server()
+    old = upgrade(fake)["Living Room Lamp"]
+    new = _svc(fake, "Living Room Lamp")["uniqueId"]
+    fake.requests.clear()
+    answers = [
+        call(ctx, "hb_get_accessory", accessory=old.upper()),
+        call(ctx, "hb_set", accessory=old, characteristic="On", value=True),
+        call(ctx, "hb_set_many", changes=[change(old, "Brightness", 30)])["results"][0],
+    ]
+    assert [a["id"] for a in answers] == [new] * 3
+    answers.append(call(ctx, "hb_list_accessories"))
+    assert old not in json.dumps(answers) and "legacy" not in json.dumps(answers)
+    assert puts(fake) == [f"/api/accessories/{new}"] * 2
+    assert not any(old in path for _, path in fake.requests)
+
+
+def test_shared_old_id_protects_all_and_allows_none(server):
+    fake, ctx = server()
+    old, twins = add_twins_sharing_an_old_id(fake)
+    ctx.config["accessory_denylist"] = [old]
+    out = call(ctx, "hb_list_accessories")
+    assert out["hidden_by_filter"] == 2 and "Outlet 1" not in [a["name"] for a in out["accessories"]]
+    assert "excluded by the accessory filter" in call(ctx, "hb_get_accessory", accessory=old)["error"]
+    ctx.config["accessory_denylist"] = []
+    ctx.config["read_only_accessories"] = [old]
+    for twin in twins:
+        out = call(ctx, "hb_set", accessory=twin["uniqueId"], characteristic="On", value=True)
+        assert "read_only_accessories" in out["error"]
+    ctx.config["read_only_accessories"] = []
+    ctx.config["accessory_allowlist"] = [old, "Front Door"]
+    assert [a["name"] for a in call(ctx, "hb_list_accessories")["accessories"]] == ["Front Door"]
+    assert puts(fake) == []
+
+
+def test_shared_old_id_is_an_error_with_the_visible_candidates(server):
+    fake, ctx = server()
+    old, twins = add_twins_sharing_an_old_id(fake)
+    ids = [t["uniqueId"] for t in twins]
+    for deny, visible in (([], ids), ([ids[0]], ids[1:])):  # one left is still a guess
+        ctx.config["accessory_denylist"] = deny
+        for out in (call(ctx, "hb_get_accessory", accessory=old),
+                    call(ctx, "hb_set", accessory=old, characteristic="On", value=True)):
+            assert "several accessories" in out["error"]
+            assert [c["id"] for c in out["candidates"]] == visible
+        assert "error" in call(ctx, "hb_set_many", changes=[change(old, "On", True)])
+    assert puts(fake) == []
+
+
+@pytest.mark.parametrize("upgraded", [False, True])
+@pytest.mark.parametrize("serials", [
+    ("PLUG-1", "PLUG-2"), ("Default-SerialNumber", "Default-SerialNumber"), ("", ""), ("PLUG-1", ""),
+])
+def test_twins_keep_their_own_room_and_ui_name(server, serials, upgraded):
+    """The layout was saved before the upgrade, so its entries still have the old ids."""
+    fake, ctx = server({"read_only_accessories": ["room:Study"]})
+    first, second = twins = add_twins(fake, *serials)
+    place(fake, lounge=[layout_entry(second, customName="Heater")], study=[layout_entry(first, customName="Fan")])
+    if upgraded:
+        fake.upgrade()
+    assert rooms_of(ctx, twins) == ["Study", "Lounge"]
+    assert call(ctx, "hb_get_accessory", accessory="Fan")["id"] == first["uniqueId"]
+    out = call(ctx, "hb_set", accessory=first["uniqueId"], characteristic="On", value=True)
+    assert "read_only_accessories" in out["error"]
+    assert call(ctx, "hb_set", accessory="Heater", characteristic="On", value=True)["success"]
+    assert puts(fake) == ["/api/accessories/" + second["uniqueId"]]
+
+
+def test_twins_with_serials_do_not_need_the_ids(server):
+    fake, ctx = server()
+    twins = add_twins(fake, "PLUG-1", "PLUG-2")
+    place(fake, lounge=[layout_entry(twins[1], uniqueId="stale")], study=[layout_entry(twins[0], uniqueId="stale")])
+    assert rooms_of(ctx, twins) == ["Study", "Lounge"]
+
+
+@pytest.mark.parametrize("upgraded", [False, True])
+def test_a_new_twin_does_not_take_the_room_of_the_saved_one(server, upgraded):
+    """Without serials the name-based id fits both. The one with the saved id goes first."""
+    fake, ctx = server()
+    twins = add_twins(fake, "", "")
+    place(fake, lounge=[], study=[layout_entry(twins[1])])
+    if upgraded:
+        fake.upgrade()
+    assert rooms_of(ctx, twins) == ["Default Room", "Study"]
+
+
+@pytest.mark.parametrize("config", [
+    {"read_only_accessories": ["room:Lounge"]}, {"accessory_denylist": ["Heater"]},
+])
+def test_a_twin_placed_again_after_the_upgrade_does_not_keep_its_old_room(server, config):
+    """UI 5.31 cannot match twins without serials to their old entries. When the user places them
+    again, it saves the old entries next to the new ones (mergeWithUndiscoveredServices())."""
+    fake, ctx = server(config)
+    first, second = twins = add_twins(fake, "", "")
+    stale = [layout_entry(t) for t in twins]
+    fake.upgrade()
+    place(fake, lounge=[layout_entry(first, customName="Heater")], study=stale)
+    fake.layouts[USERNAME][0]["services"] = [layout_entry(second)]
+    fake.layouts[USERNAME].reverse()  # Study, with the old entries, comes before Lounge
+    assert "error" in call(ctx, "hb_set", accessory=first["uniqueId"], characteristic="On", value=True)
+    assert puts(fake) == []
+    for setting in config:
+        del ctx.config[setting]
+    assert rooms_of(ctx, twins) == ["Lounge", "Default Room"]
+
+
+def test_a_layout_entry_is_used_once(server):
+    """No serial and no known id: nothing tells the twins apart, but only one gets the room."""
+    fake, ctx = server()
+    twins = add_twins(fake, "", "")
+    place(fake, lounge=[], study=[layout_entry(twins[1], uniqueId="stale")])
+    assert sorted(rooms_of(ctx, twins)) == ["Default Room", "Study"]
+    place(fake, lounge=[layout_entry(twins[0], uniqueId="stale")], study=[layout_entry(twins[1], uniqueId="stale")])
+    assert rooms_of(ctx, twins) == ["Default Room", "Default Room"]  # as in the UI: no guess
+
+
+def test_layout_entry_needs_the_same_bridge_and_serial(server):
+    fake, ctx = server()
+    lamp, kitchen = _svc(fake, "Living Room Lamp"), _svc(fake, "Kitchen Lamp")
+    place(fake, lounge=[], study=[
+        layout_entry(lamp, bridge="0E:11:22:33:44:66"),
+        layout_entry(kitchen, nameBasedUniqueId=None, serial="another device"),
+    ])
+    assert rooms_of(ctx, [lamp, kitchen]) == ["Default Room", "Default Room"]
+
+
+def test_old_layout_entry_without_a_name_based_id_matches_on_the_old_id(server):
+    fake, ctx = server()
+    lamp = _svc(fake, "Living Room Lamp")
+    place(fake, lounge=[], study=[layout_entry(lamp, nameBasedUniqueId=None, name="Renamed Since")])
+    assert rooms_of(ctx, [lamp]) == ["Study"]
+    fake.upgrade()
+    assert rooms_of(ctx, [lamp]) == ["Study"]

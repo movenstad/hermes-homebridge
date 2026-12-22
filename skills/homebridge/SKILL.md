@@ -22,6 +22,8 @@ The `homebridge` toolset talks to the user's Homebridge UI API.
    These are the Homebridge UI's rooms, which can differ from the rooms in Apple Home.
 2. `hb_set` with the accessory name or id, one characteristic per call. If the name is
    ambiguous the tool returns candidates; pick by id, or ask the user when it is not obvious.
+   An id from an old chat or note still works. Use the `id` from the answer from then on. If
+   several accessories had that old id, the tool returns them as candidates: ask the user.
    For several changes at once, such as "turn off the office lights", use `hb_set_many` (see
    below).
 3. Report the `now` value from the result, not the requested one. If `now` differs, say so.
@@ -70,8 +72,8 @@ is unreachable or not working instead of reporting them as current, and do not c
 to it as done.
 
 Without the flag, values can still be stale. When a device stops answering, Homebridge keeps
-its last values and the UI API does not say so ("No Response" in Apple Home is not passed
-through). If a value looks wrong or a change did not take, say that and suggest a look.
+its last values and the tools do not say so ("No Response" in Apple Home is not shown). If a
+value looks wrong or a change did not take, say that and suggest a look.
 
 Use `hb_get_accessory` before writing something unusual, to read min, max, step and valid values.
 A value outside them, a fraction for a whole-number characteristic, or the wrong type (a number

@@ -1,5 +1,5 @@
 name: hermes-homebridge
-version: 0.10.3
+version: 0.10.4
 manifest_version: 2
 api_version: 1
 description: "Control Homebridge (HomeKit) accessories from Hermes: list, read and set lights, switches, sensors, thermostats and more through the Homebridge UI API."

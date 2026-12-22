@@ -1,12 +1,26 @@
-# hermes-homebridge
+<p align="center"><img src="assets/banner.jpg" alt="Homebridge for Hermes Agent" width="100%"></p>
 
-A Hermes plugin that controls Homebridge accessories. It talks to the Homebridge UI
-(homebridge-config-ui-x) REST API, so anything Homebridge exposes to Apple Home can be read
-and switched from Hermes chat.
+# Homebridge for Hermes Agent
+
+A community plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) that reads and controls your [Homebridge](https://homebridge.io) accessories. It talks to the Homebridge UI (homebridge-config-ui-x) REST API, so the lights, switches, sensors, thermostats, locks, blinds and TVs that Homebridge puts in Apple Home can be read and switched from any Hermes chat.
 
 Standard library only. No extra Python packages.
 
-## What you get
+> Not affiliated with or endorsed by the Homebridge project, Apple or Nous Research. The Homebridge name and logo belong to the Homebridge project.
+
+## What you can do
+
+Ask in plain words. The agent finds the accessory, checks what it can set and reports what Homebridge says back.
+
+| You say | What the agent does |
+|---|---|
+| "What is on in the Lounge?" | Lists the room with `hb_list_accessories` |
+| "Dim the Living Room Lamp to 30%" | Sets `Brightness` with `hb_set` |
+| "Turn off the lights in the Study" | Lists the room, picks the lights and switches them with one `hb_set_many` call |
+| "Is the front door locked?" | Reads the lock live with `hb_get_accessory` |
+| "Switch the Den TV to HDMI 2" | Reads the TV's inputs, then sets `ActiveIdentifier` |
+
+What the plugin adds to Hermes:
 
 | Piece | Name | Does |
 |---|---|---|
@@ -17,83 +31,127 @@ Standard library only. No extra Python packages.
 | Command | `/homebridge [filter]` | Quick status list in chat, grouped by room, without a model call. |
 | Skill | `hermes-homebridge:homebridge` | Characteristic names and values for lights, climate, blinds, locks, valves and TVs, checked against HAP-NodeJS, so the agent does not guess. |
 
-The tools are in the `homebridge` toolset and only show up once credentials are set.
+The tools are in the `homebridge` toolset. They show up once the plugin has a login or a URL. Turn the toolset on or off per platform with `hermes tools`.
 
-## Rooms
+## Requirements
 
-Rooms come from the Accessories page of the Homebridge UI. The UI keeps a separate room
-layout for every UI user, so arrange the rooms while logged in as the user Hermes uses.
-Apple Home rooms are not visible to Homebridge and cannot be used.
+- Homebridge with the Homebridge UI. Tested against Homebridge 2.4.0 and 2.6.0, UI 5.29.0 and UI 5.31.0.
+- Homebridge in insecure mode, which accessory control in the UI needs anyway. It is the default for `hb-service` installs. Check under Homebridge UI > Settings.
+- A Homebridge UI user for Hermes, unless the UI runs without authentication (`auth` set to `none`). A non-admin user is enough, since the accessory API needs no admin rights. The plugin cannot enter 2FA codes, so the user can't have 2FA set up.
+- Hermes Agent 1.0.8 or newer (will work on older versions, but not spent a lot of time testing them).
+- A network path from the Hermes host to the Homebridge UI, usually port 8581.
 
-With rooms set up, every accessory gets a `room`, `hb_list_accessories` takes `room="Office"`,
-and room names work in name filters (`office lights`, or `hb_set` on `office lamp`).
-Accessories you have not placed show up in the default room, as in the UI. A layout with only
-the default room counts as no rooms. Without rooms the
-plugin works as before.
+## Install and set up
 
-## Names
+1. Create the Homebridge UI user under Homebridge UI > User Accounts. Skip this if the UI runs without authentication.
+2. Install the plugin:
 
-Homebridge names an accessory after what its device plugin reports. Renaming it in Apple Home
-usually does not reach Homebridge, so the plugin cannot know that name. Two names do reach it,
-and the tools show them under `other_names` and accept them anywhere a name goes (folded TV
-inputs aside, see TVs):
+   ```bash
+   hermes plugins install movenstad/hermes-homebridge --enable
+   ```
 
-- the Apple Home name, for accessories that report it back (`ConfiguredName`). TVs and their
-  inputs always do, a few plugins add it to other accessories.
+   The installer asks for `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` and stores them in the `.env` of your Hermes profile. If the UI runs without authentication, leave both empty.
+3. Point the plugin at your Homebridge UI. Without a URL it tries `http://homebridge.local:8581`. Use the IP address if `homebridge.local` does not resolve on the Hermes host:
+
+   ```bash
+   hermes config set plugins.entries.hermes-homebridge.settings.url http://192.168.1.50:8581
+   ```
+
+4. Restart the gateway to load the plugin:
+
+   ```bash
+   hermes gateway restart
+   ```
+
+5. Type `/homebridge` in a chat. You should see your accessories, one per line.
+
+Restart the gateway after every plugin update too. It keeps the old plugin code loaded until it restarts, and a new chat is not enough.
+
+To see or change every setting later, run `hermes plugins config hermes-homebridge`, or open the plugin under Settings > Plugins in the Hermes desktop app.
+
+### HTTPS
+
+An `https://` URL is checked against the system's trusted certificates. The UI's built-in self-signed certificate (`ssl.selfSigned`) is not among them, so pick one of these:
+
+- Trust that certificate. Copy `ssl-certs/certificate.pem` from the Homebridge storage folder (`/var/lib/homebridge` for `hb-service` installs) to the Hermes host and point `ca_file` at it. The certificate only names `localhost` and `127.0.0.1` unless you add the Homebridge host's name or IP under the UI's `ssl.selfSignedHostnames`, so do that first.
+- Or skip the check with `verify_ssl` set to `false`. Traffic stays encrypted, but nothing proves it reaches your Homebridge.
+
+```bash
+hermes config set plugins.entries.hermes-homebridge.settings.ca_file ~/homebridge-cert.pem
+# or
+hermes config set plugins.entries.hermes-homebridge.settings.verify_ssl false
+```
+
+## Settings
+
+| Key under `plugins.entries.hermes-homebridge.settings` | Default | Meaning |
+|---|---|---|
+| `url` | empty | Homebridge UI address. Empty falls back to `HOMEBRIDGE_URL`, then `http://homebridge.local:8581`. |
+| `allow_unsecure_actions` | `false` | Allow unlock, open and disarm. See Safety. |
+| `verify_ssl` | `true` | Check the certificate of an `https://` URL. |
+| `ca_file` | empty | PEM certificate to trust for an `https://` URL, such as the UI's self-signed one. |
+| `timeout_seconds` | `25` | Per-request timeout. Listing can be slow with many child bridges. |
+| `accessory_denylist` | empty | Patterns for accessories hidden from Hermes. See Limiting what Hermes can see and change. |
+| `accessory_allowlist` | empty | When set, Hermes sees only accessories matching these patterns. |
+| `read_only_accessories` | empty | Patterns for accessories Hermes can read but never change. `*` makes everything read-only. |
+
+| Variable in your Hermes `.env` | Meaning |
+|---|---|
+| `HOMEBRIDGE_USERNAME` | The Homebridge UI user Hermes logs in as. Empty for a UI without authentication. |
+| `HOMEBRIDGE_PASSWORD` | That user's password. |
+| `HOMEBRIDGE_URL` | Homebridge UI address, used when the `url` setting is empty. |
+
+`allow_unsecure_actions` and `verify_ssl` take `true` or `false` (`yes`/`no` and `on`/`off` work as well). Any other value, or a setting Hermes cannot read, stops the call with an error instead of falling back to a default, so a typo never turns on unlocking or turns off certificate checks. The same goes for the three lists, see Limiting what Hermes can see and change. Settings apply on the next tool call, without a restart.
+
+## How it sees your home
+
+### Rooms
+
+Rooms come from the Accessories page of the Homebridge UI. The UI keeps a separate room layout for every UI user, so arrange the rooms while logged in as the user Hermes uses. Apple Home rooms are not visible to Homebridge and cannot be used.
+
+With rooms set up, every accessory gets a `room`, `hb_list_accessories` takes `room="Study"`, and room names work in name filters (`study lights`, or `hb_set` on `study lamp`). Accessories you have not placed show up in the default room, as in the UI. A layout with only the default room counts as no rooms. Without rooms the plugin works as before.
+
+### Names
+
+Homebridge names an accessory after what its device plugin reports. Renaming it in Apple Home usually does not reach Homebridge, so the plugin cannot know that name. Two names do reach it, and the tools show them under `other_names` and accept them anywhere a name goes (folded TV inputs aside, see TVs):
+
+- the Apple Home name, for accessories that report it back (`ConfiguredName`). TVs and their inputs always do, a few plugins add it to other accessories.
 - a name set on the Homebridge UI's Accessories page, by the user Hermes logs in as.
 
-To make an accessory answer to the name you use, rename it in the Homebridge UI while logged
-in as that user, or in the device plugin's settings.
+To make an accessory answer to the name you use, rename it in the Homebridge UI while logged in as that user, or in the device plugin's settings.
 
-## TVs
+### TVs
 
-A TV is several accessories: the Television, its speaker and one Input Source per input.
-Listings show the Television and the speaker and fold the inputs into the Television, as the
-Homebridge UI does. `hb_get_accessory` on the Television lists every input with its
-identifier and name. A folded input can still be read and set by id or name, but a `query`
-does not find it.
+A TV is several accessories: the Television, its speaker and one Input Source per input. Listings show the Television and the speaker and fold the inputs into the Television, as the Homebridge UI does. `hb_get_accessory` on the Television lists every input with its identifier and name. A folded input can still be read and set by id or name, but a `query` does not find it.
 
-An input is only folded while its Television is listed, in any room. If the accessory filter
-hides the Television, or an input belongs to no Television, the input shows as its own row.
+An input is only folded while its Television is listed, in any room. If the accessory filter hides the Television, or an input belongs to no Television, the input shows as its own row.
 
-## Several changes at once
+### Several changes at once
 
-`hb_set_many` takes a list of changes, each an accessory, a characteristic and a value. For
-"turn off the office lights" the agent lists the room, picks the lights and sends them in
-one call. The tool never picks accessories by room on its own, so an outlet or a fan in the
-same room is only switched when it is on the list.
+`hb_set_many` takes a list of changes, each an accessory, a characteristic and a value. For "turn off the study lights" the agent lists the room, picks the lights and sends them in one call. The tool never picks accessories by room on its own, so an outlet or a fan in the same room is only switched when it is on the list.
 
-- Every name is checked first. If one matches nothing or several accessories, nothing is
-  written.
-- Then the changes run one after another, in the order given. Each one gets its own result
-  (`done`, `failed`, `unconfirmed`, `blocked`, `skipped_fault` or `not_started`), and one
-  failure does not stop the rest.
+- Every name is checked first. If one matches nothing or several accessories, nothing is written.
+- Then the changes run one after another, in the order given. Each one gets its own result (`done`, `failed`, `unconfirmed`, `blocked`, `skipped_fault` or `not_started`), and one failure does not stop the rest.
 - An accessory that reports a fault is skipped, since the write would likely not take effect.
-- At most 20 changes per call. Each write makes the Homebridge UI reload every accessory, so
-  the tool starts no new write after 300 seconds and reports the rest as `not_started`. That
-  keeps the call inside Hermes' default 420 second limit for a tool call.
+- At most 20 changes per call. Each write makes the Homebridge UI reload every accessory, so the tool starts no new write after 300 seconds and reports the rest as `not_started`. That keeps the call inside Hermes' default 420 second limit for a tool call.
+
+### What the tools leave out
+
+The tools leave out HAP plumbing: services the Homebridge UI hides too (Protocol Information, camera stream management and the like), binary `tlv8` characteristics such as the adaptive lighting transition setup, and homebridge-hue's `Resource` and `BrightnessChange`. `hb_get_accessory` still shows the last two. `StatusFault` 1 and a sensor's `StatusActive` false (the sensor reports it is not working) turn into a `fault: true` flag (`[fault, values may be stale]` in `/homebridge`) instead of a value on every row. `hb_get_accessory` still shows both values, and its `fault_note` says which one tripped.
 
 ## Safety
 
-Unlocking a lock, opening a garage door and disarming a security system are refused by
-default, in `hb_set_many` as well as `hb_set`. Locking, closing and arming always work. To
-allow the rest:
+Unlocking a lock, opening a garage door and disarming a security system are refused by default, in `hb_set_many` as well as `hb_set`. Locking, closing and arming always work. To allow the rest:
 
 ```bash
 hermes config set plugins.entries.hermes-homebridge.settings.allow_unsecure_actions true
 ```
 
-Before anything is sent, every value is checked against what the accessory reports for that
-characteristic: its format and, when given, min, max, step and valid values. A value that does
-not fit is refused with an error saying what does. That includes fractions for whole-number
-characteristics (`0.9` for a lock) and text with a number in front (`0abc`), which the
-Homebridge UI would read as `0`, an unlock. These are refused even with
-`allow_unsecure_actions` on.
+Before anything is sent, every value is checked against what the accessory reports for that characteristic: its format and, when given, min, max, step and valid values. A value that does not fit is refused with an error saying what does. That includes fractions for whole-number characteristics (`0.9` for a lock) and text with a number in front (`0abc`), which the Homebridge UI would read as `0`, an unlock. These are refused even with `allow_unsecure_actions` on.
 
 ## Limiting what Hermes can see and change
 
-Three optional lists choose which accessories Hermes can reach. All are empty by default, and
-then nothing changes.
+Three optional lists choose which accessories Hermes can reach. All are empty by default, and then nothing changes.
 
 | Setting | Effect |
 |---|---|
@@ -101,20 +159,13 @@ then nothing changes.
 | `accessory_allowlist` | When set, Hermes lists and reaches only these. An accessory added to Homebridge later stays out until you allow it. |
 | `read_only_accessories` | Hermes lists and reads these but never writes to them. A single `*` makes the whole plugin read-only. |
 
-The deny list always wins over the allow list. The read-only list applies to what is left, and
-it is checked before the unlock guard, so `allow_unsecure_actions` does not open a read-only
-lock.
+The deny list always wins over the allow list. The read-only list applies to what is left, and it is checked before the unlock guard, so `allow_unsecure_actions` does not open a read-only lock.
 
-Each entry is a pattern. Upper and lower case do not matter, and `*` and `?` work as in shell
-globs. A pattern has to match the whole text, so `lamp` matches only an accessory named "lamp",
-while `*lamp*` matches every lamp.
+Each entry is a pattern. Upper and lower case do not matter, and `*` and `?` work as in shell globs. A pattern has to match the whole text, so `lamp` matches only an accessory named "lamp", while `*lamp*` matches every lamp.
 
-- `room:Study` matches every accessory in that room, including ones you add there later. Rooms
-  come from the Homebridge UI layout (see Rooms).
-- `type:Lock Mechanism` matches by accessory type. The type as the UI shows it and the HAP
-  spelling (`LockMechanism`) both work, and so does `type:Garage*`.
-- Anything else matches any of an accessory's names (its name, the Apple Home name it reports
-  back, the name set in the Homebridge UI) or its id from `hb_list_accessories`.
+- `room:Study` matches every accessory in that room, including ones you add there later. Rooms come from the Homebridge UI layout (see Rooms).
+- `type:Lock Mechanism` matches by accessory type. The type as the UI shows it and the HAP spelling (`LockMechanism`) both work, and so does `type:Garage*`.
+- Anything else matches any of an accessory's names (its name, the Apple Home name it reports back, the name set in the Homebridge UI) or its id from `hb_list_accessories`.
 
 ```bash
 # comma-separated from the command line
@@ -122,8 +173,7 @@ hermes config set plugins.entries.hermes-homebridge.settings.accessory_denylist 
 hermes config set plugins.entries.hermes-homebridge.settings.read_only_accessories "*"
 ```
 
-Or as YAML lists in `config.yaml`. They are easier to read for long lists, and a comma inside
-a YAML list entry is kept, so a pattern can contain one:
+Or as YAML lists in `config.yaml`. They are easier to read for long lists, and a comma inside a YAML list entry is kept, so a pattern can contain one:
 
 ```yaml
 plugins:
@@ -137,160 +187,43 @@ plugins:
           - "type:Thermostat"
 ```
 
-The lists also appear in the Hermes Desktop plugin settings, as JSON boxes. Changes apply on
-the next tool call, without a gateway restart. A list that is not set, or set to an empty list
-or empty text, filters nothing. Anything else must be valid: an empty entry (a doubled or
-trailing comma), an entry that is not text, a `room:` or `type:` with nothing after it, or a
-value that is not a list or text stops every call with an error that names the setting. A
-broken allow list never turns into "allow everything". `/homebridge` follows the same lists and marks
-read-only accessories with `[read-only]`.
+The lists also appear in the Hermes desktop plugin settings, as JSON boxes. Changes apply on the next tool call, without a gateway restart. A list that is not set, or set to an empty list or empty text, filters nothing. Anything else must be valid: an empty entry (a doubled or trailing comma), an entry that is not text, a `room:` or `type:` with nothing after it, or a value that is not a list or text stops every call with an error that names the setting. A broken allow list never turns into "allow everything". `/homebridge` follows the same lists and marks read-only accessories with `[read-only]`.
 
 Things to know:
 
-- Name patterns follow renames. Renaming an accessory in the Homebridge UI can move it into or
-  out of a list. For entries that must not drift, use `room:`, `type:` or the accessory's id.
-  An id can still change if the device is paired again or its bridge is reset.
-- A TV is several accessories: the Television, its speaker and one per input. Denying `Den TV`
-  hides only the Television. `Den TV*` also covers the speaker when its name starts the same
-  way. Inputs are often named after the port (`HDMI 1`). Once the Television is hidden, its
-  inputs show in `hb_list_accessories` as their own rows, so check the list and add
-  `type:Input Source` if you want them gone too.
-- With a `room:` pattern or a name pattern in any of the lists, the plugin needs the Homebridge
-  UI layout on every call, because a name pattern can match a name set in the UI. If it cannot
-  read the layout, or the answer is not a list, the call fails instead of risking showing or
-  changing something you hid or made read-only. Patterns that do not need the layout are
-  `type:` patterns, accessory ids and a single `*`. With only those, a missing layout just
-  means no rooms in the answers. Without rooms set up, `room:` patterns match nothing.
-- Hidden does not mean secret. Hermes cannot list, read or change a hidden accessory, but
-  some facts about it still reach the agent. When the agent asks for a hidden accessory by
-  name or id, the refusal names the accessory, the pattern that hides it and the setting.
-  Listings say how many accessories are hidden (`hidden_by_filter`), and the room list still
-  shows every room, including rooms whose accessories are all hidden. This is on purpose, so
-  the agent can tell you why something is missing instead of looking for it.
-- These lists guard this plugin's tools only. They do not limit the Homebridge UI user Hermes
-  logs in as, and anything else with that user's password can still reach every accessory.
-  Homebridge UI 5.29 has no per-accessory permissions for a UI user (a user is admin or not),
-  so these lists are the only way to scope Hermes to some accessories.
+- Name patterns follow renames. Renaming an accessory in the Homebridge UI can move it into or out of a list. For entries that must not drift, use `room:`, `type:` or the accessory's id. An id can still change if the device is paired again or its bridge is reset. Homebridge UI 5.30.2 gave every accessory a new id. Ids you saved before that upgrade keep working in all three lists. In rare cases several accessories had the same old id. Such an entry hides or protects all of them, but in the allow list it adds none, so use the new id there.
+- Two devices of the same model can have accessories with the same name, such as two plugs that each have an `Outlet 1`. The plugin tells them apart by serial number, so each gets its own room and UI name. If a device reports no serial number, or only the default one, that is not always possible, and a `room:` or name pattern can miss it. Use the accessory's id for those.
+- A TV is several accessories: the Television, its speaker and one per input. Denying `Den TV` hides only the Television. `Den TV*` also covers the speaker when its name starts the same way. Inputs are often named after the port (`HDMI 1`). Once the Television is hidden, its inputs show in `hb_list_accessories` as their own rows, so check the list and add `type:Input Source` if you want them gone too.
+- With a `room:` pattern or a name pattern in any of the lists, the plugin needs the Homebridge UI layout on every call, because a name pattern can match a name set in the UI. If it cannot read the layout, or the answer is not a list, the call fails instead of risking showing or changing something you hid or made read-only. Patterns that do not need the layout are `type:` patterns, accessory ids and a single `*`. With only those, a missing layout just means no rooms in the answers. Without rooms set up, `room:` patterns match nothing.
+- Hidden does not mean secret. Hermes cannot list, read or change a hidden accessory, but some facts about it still reach the agent. When the agent asks for a hidden accessory by name or id, the refusal names the accessory, the pattern that hides it and the setting. Listings say how many accessories are hidden (`hidden_by_filter`), and the room list still shows every room, including rooms whose accessories are all hidden. This is on purpose, so the agent can tell you why something is missing instead of looking for it.
+- These lists guard this plugin's tools only. They do not limit the Homebridge UI user Hermes logs in as, and anything else with that user's password can still reach every accessory. Homebridge UI (checked in 5.29 and 5.31) has no per-accessory permissions for a UI user (a user is admin or not), so these lists are the only way to scope Hermes to some accessories.
 
-## Requirements
+## What the plugin does on your system
 
-- Homebridge with the Homebridge UI (tested against Homebridge 2.4.0, UI 5.29.0).
-- Homebridge in insecure mode, which accessory control in the UI needs anyway. It is the
-  default for `hb-service` installs. Check under Homebridge UI > Settings.
-- A Homebridge UI user for Hermes. A non-admin user without 2FA is enough, since the
-  accessory API needs no admin rights. Create it under Homebridge UI > User Accounts.
-  The plugin cannot enter 2FA codes. If the UI runs without authentication (`auth` set to
-  `none`), no user is needed.
+- **Network.** It talks only to the Homebridge UI address you set (`http://homebridge.local:8581` when none is set). It calls no other service, sends no telemetry and never checks for updates.
+- **Devices.** `hb_set` and `hb_set_many` change real devices: lights, locks, garage doors, blinds, heating. The plugin asks for no confirmation of its own, the agent decides. Use the unlock guard (see Safety) and the read-only list to limit that.
+- **Credentials.** Hermes stores `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` in the `.env` of your Hermes profile. The plugin reads them, and `HOMEBRIDGE_URL`, only through Hermes' `get_secret`, which knows which profile a call belongs to. The plugin has no fallback of its own. Hermes itself still reads the process environment in a single-profile setup, so variables set there keep working. If Hermes cannot read a secret, the call stops with an error.
+- **Login token.** The token from the Homebridge UI stays in the gateway's memory and is never written to disk. The plugin logs in again before it expires.
+- **Files.** It reads the certificate file named in `ca_file`, when that is set, and nothing else outside its own code. It writes no files and keeps no state.
+- **Processes.** It runs no shell commands and starts no background processes. It makes no request until a tool or `/homebridge` runs.
 
-## Install
-
-```bash
-hermes plugins install movenstad/hermes-homebridge --enable
-```
-
-The installer asks for `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` and stores them in
-`~/.hermes/.env`. Then point it at your Homebridge UI. Use the IP if `homebridge.local` does
-not resolve on the Hermes host:
-
-```bash
-hermes config set plugins.entries.hermes-homebridge.settings.url http://192.168.1.50:8581
-```
-
-If the UI runs without authentication, skip the installer's questions and set only the URL.
-The plugin then logs in the way the UI does for that mode.
-
-### HTTPS
-
-An `https://` URL is checked against the system's trusted certificates. The UI's built-in
-self-signed certificate (`ssl.selfSigned`) is not among them, so pick one:
-
-- Trust that certificate. Copy `ssl-certs/certificate.pem` from the Homebridge storage folder
-  (`/var/lib/homebridge` for `hb-service` installs) to the Hermes host and point `ca_file` at
-  it. The certificate only names `localhost` and `127.0.0.1` unless you add the Homebridge
-  host's name or IP under the UI's `ssl.selfSignedHostnames`, so do that first.
-- Or skip the check with `verify_ssl` set to `false`. Traffic stays encrypted, but nothing
-  proves it reaches your Homebridge.
-
-```bash
-hermes config set plugins.entries.hermes-homebridge.settings.ca_file ~/homebridge-cert.pem
-# or
-hermes config set plugins.entries.hermes-homebridge.settings.verify_ssl false
-```
-
-Restart the gateway (`systemctl --user restart hermes-gateway`) and try `/homebridge`. The
-same goes for updates: the gateway keeps the old plugin code loaded until it restarts, and a
-new session is not enough.
-
-The tools leave out HAP plumbing: services the Homebridge UI hides too (Protocol Information,
-camera stream management and the like), binary `tlv8` characteristics such as the adaptive
-lighting transition setup, and homebridge-hue's `Resource` and `BrightnessChange`.
-`hb_get_accessory` still shows the last two. `StatusFault` 1 and a sensor's `StatusActive`
-false (the sensor reports it is not working) turn into a `fault: true` flag
-(`[fault, values may be stale]` in `/homebridge`) instead of a value on every row.
-`hb_get_accessory` still shows both values, and its `fault_note` says which one tripped.
-
-## Settings
-
-| Key under `plugins.entries.hermes-homebridge.settings` | Default | Meaning |
-|---|---|---|
-| `url` | empty | Homebridge UI address. Empty falls back to `HOMEBRIDGE_URL`, then `http://homebridge.local:8581`. |
-| `allow_unsecure_actions` | `false` | Allow unlock, open and disarm. |
-| `verify_ssl` | `true` | Check the certificate of an `https://` URL. |
-| `ca_file` | empty | PEM certificate to trust for an `https://` URL, such as the UI's self-signed one. |
-| `timeout_seconds` | `25` | Per-request timeout. Listing can be slow with many child bridges. |
-| `accessory_denylist` | empty | Patterns for accessories hidden from Hermes. See Limiting what Hermes can see and change. |
-| `accessory_allowlist` | empty | When set, Hermes sees only accessories matching these patterns. |
-| `read_only_accessories` | empty | Patterns for accessories Hermes can read but never change. `*` makes everything read-only. |
-
-`allow_unsecure_actions` and `verify_ssl` take `true` or `false` (`yes`/`no` and `on`/`off`
-work too). Any other value, or a setting Hermes cannot read, stops the call with an error
-instead of falling back to a default, so a typo never turns on unlocking or turns off
-certificate checks. The same goes for the three lists, see Limiting what Hermes can see and
-change.
-
-## Connection safety
-
-On an `http://` URL nothing is encrypted: the Homebridge UI password, the login token,
-accessory data and every command cross the network as plain text. That is the UI's default
-and fine on a home LAN you trust. Anywhere else (a shared network, a VPN you do not control,
-across the internet), use an `https://` URL (see HTTPS under Install).
+On an `http://` URL nothing is encrypted: the Homebridge UI password, the login token, accessory data and every command cross the network as plain text. That is the UI's default and fine on a home LAN you trust. Anywhere else (a shared network, a VPN you do not control, across the internet), use an `https://` URL (see HTTPS).
 
 The plugin also guards the connection on its own:
 
-- `HOMEBRIDGE_USERNAME`, `HOMEBRIDGE_PASSWORD` and `HOMEBRIDGE_URL` are read only through
-  Hermes' `get_secret`, which knows which profile a call belongs to. The plugin has no fallback
-  of its own. Hermes itself still reads the process environment in a single-profile setup, so
-  variables set there keep working. If Hermes cannot read a secret, the call stops with an
-  error.
-- A URL with a user name or password in it (`http://user:pass@host`) is refused. Put the login
-  in `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` instead.
-- Redirects are refused, so the login token never goes to another address. The UI API never
-  redirects. If something in front of it does, for example a proxy sending `http` to `https`,
-  set the URL it redirects to.
-- An answer larger than 8 MiB is refused. The accessory list is the largest answer, at about
-  2 KB per accessory.
+- A URL with a user name or password in it (`http://user:pass@host`) is refused. Put the login in `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` instead.
+- Redirects are refused, so the login token never goes to another address. The UI API never redirects. If something in front of it does, for example a proxy sending `http` to `https`, set the URL it redirects to.
+- An answer larger than 8 MiB is refused. The accessory list is the largest answer, at about 2 KB per accessory.
 
 ## Limits
 
 - HAP accessories only. Matter-only accessories are not in the REST API's control path.
 - No push events yet. Hermes reads state when asked, or on a cron schedule.
-- A device that stops answering keeps its last values. The UI API does not pass on HomeKit's
-  "No Response" status, so the plugin cannot see it. Only devices whose plugin sets
-  `StatusFault`, such as homebridge-hue for unreachable bulbs, or a sensor's `StatusActive`,
-  get the `fault` flag.
-- HAP-NodeJS starts `StatusActive` as false. A plugin that adds it and never sets it would show
-  a working sensor as faulted. No such plugin is known.
-- Read-backs (`now` from `hb_set`, and `hb_get_accessory`) are Homebridge's view of the
-  device. A device plugin that polls slowly (Wiz and other Wi-Fi bulbs, cloud plugins) can
-  report the new value before the device has actually changed, or miss a change made
-  elsewhere.
-- The login token lasts as long as the UI session timeout (8 hours by default). The plugin
-  logs in again by itself. A read whose token is rejected is retried once after a new login.
-  A write never is: it fails with a note that it was not sent (the UI refuses a bad token
-  before it runs the write), and the next call logs in again.
-- If Homebridge takes a write but does not answer with the updated accessory, the result is
-  `unconfirmed: true` instead of `success`. The device may or may not have changed. Read it
-  before sending the write again.
+- A device that stops answering keeps its last values. The plugin does not show HomeKit's "No Response" status: UI 5.29 does not pass it on, and the plugin does not read it from newer versions yet. Only devices whose plugin sets `StatusFault`, such as homebridge-hue for unreachable bulbs, or a sensor's `StatusActive`, get the `fault` flag.
+- HAP-NodeJS starts `StatusActive` as false. A plugin that adds it and never sets it would show a working sensor as faulted. No such plugin is known.
+- Read-backs (`now` from `hb_set`, and `hb_get_accessory`) are Homebridge's view of the device. A device plugin that polls slowly (Wiz and other Wi-Fi bulbs, cloud plugins) can report the new value before the device has actually changed, or miss a change made elsewhere.
+- The login token lasts as long as the UI session timeout (8 hours by default). The plugin logs in again by itself. A read whose token is rejected is retried once after a new login. A write never is: it fails with a note that it was not sent (the UI refuses a bad token before it runs the write), and the next call logs in again.
+- If Homebridge takes a write but does not answer with the updated accessory, the result is `unconfirmed: true` instead of `success`. The device may or may not have changed. Read it before sending the write again.
 
 ## Development
 
@@ -302,12 +235,6 @@ hermes plugins validate .
 hermes plugins doctor . --ci
 ```
 
-CI runs the same three on every pull request: pytest on Python 3.11 to 3.14, and the plugin
-checks against a pinned hermes-agent commit.
+CI runs the same three on every pull request: pytest on Python 3.11 to 3.14, and the plugin checks against a pinned hermes-agent commit.
 
-`tests/fake_homebridge.py` copies the request handling of homebridge-config-ui-x 5.29
-(password and no-auth login, 2FA refusal, Bearer auth, the accessory list, room layouts, and
-the PUT type checks). It can serve HTTPS with `tests/tls/`, a throwaway self-signed
-certificate for `localhost` made only for these tests. Tests can also make it answer with
-redirects, JSON of the wrong shape or oversized bodies. Credentials reach the plugin through
-a stand-in for Hermes' `agent.secret_scope`, never through environment variables.
+`tests/fake_homebridge.py` copies the request handling of homebridge-config-ui-x 5.29 (password and no-auth login, 2FA refusal, Bearer auth, the accessory list, room layouts, and the PUT type checks). It can also switch to the accessory ids of UI 5.31. It can serve HTTPS with `tests/tls/`, a throwaway self-signed certificate for `localhost` made only for these tests. Tests can also make it answer with redirects, JSON of the wrong shape or oversized bodies. Credentials reach the plugin through a stand-in for Hermes' `agent.secret_scope`, never through environment variables.

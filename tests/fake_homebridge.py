@@ -2,7 +2,8 @@
 
 It mirrors the parts the plugin uses: login, Bearer auth with expiry, the accessory list,
 the per-user room layout, a single accessory, and PUT with the same type checks as
-AccessoriesService.
+AccessoriesService. ``upgrade()`` switches it to the accessory ids of UI 5.31. The rest stays
+as in 5.29.
 """
 
 from __future__ import annotations
@@ -55,8 +56,9 @@ def parse_float(v) -> float:
     return float(m.group(1).replace("Infinity", "inf")) if m else float("nan")
 
 
-def _uid(aid: int, iid: int, typ: str) -> str:
-    return hashlib.sha256(f"0E:11:22:33:44:55|{aid}|{iid}|{typ}".encode()).hexdigest()
+def _uid(aid: int, iid: int, typ: str, sep: str = "") -> str:
+    """hap-client's uniqueId: no separator up to 5.4.0 (UI 5.29 has 5.3.0), "|" in 5.6.0 (UI 5.31)."""
+    return hashlib.sha256(sep.join(["0E:11:22:33:44:55", str(aid), str(iid), typ]).encode()).hexdigest()
 
 
 def _char(aid, iid, typ, value, fmt, perms, **extra):
@@ -91,6 +93,15 @@ def _service(aid, iid, typ, human, name, chars):
             f"{instance['name']}|{instance['username']}|Test|{name}|x".encode()
         ).hexdigest(),
     }
+
+
+def outlet(aid, iid, serial):
+    """One outlet of a smart plug. Every plug of the model names its outlet the same."""
+    s = _service(aid, iid, "Outlet", "Outlet", "Outlet 1", [
+        _char(aid, iid + 1, "On", False, "bool", ["pr", "pw", "ev"]),
+    ])
+    s["accessoryInformation"]["Serial Number"] = serial
+    return s
 
 
 def layout_entry(service, **extra):
@@ -231,8 +242,19 @@ class FakeHomebridge:
         next(c for c in s["serviceCharacteristics"] if c["type"] == characteristic)["value"] = value
         s["values"][characteristic] = value
 
+    def upgrade(self):
+        """What upgrading the UI from 5.29 to 5.31 does: every accessory gets a new id and keeps
+        the old one as legacyUniqueId (hap-client 5.6.0). Saved layouts stay as they are: the UI
+        only writes one when a user changes the Accessories page (saveLayout())."""
+        for s in self.services:
+            s["legacyUniqueId"] = s["uniqueId"]
+            s["uniqueId"] = _uid(s["aid"], s["iid"], s["type"], sep="|")
+
     def find(self, uid):
-        return next((s for s in self.services if s["uniqueId"] == uid), None)
+        """UI 5.31's findService(). UI 5.29 looks at uniqueId only, and sends no legacyUniqueId."""
+        found = next((s for s in self.services if s["uniqueId"] == uid), None)
+        legacy = [s for s in self.services if s.get("legacyUniqueId") == uid]
+        return found or (legacy[0] if len(legacy) == 1 else None)
 
     def _handler(self):
         fake = self

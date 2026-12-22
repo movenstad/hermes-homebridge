@@ -51,6 +51,7 @@ class Verdict:
 class _Pattern:
     def __init__(self, text: str, setting: str):
         self.text = text
+        self.setting = setting
         kind, _, rest = text.partition(":")
         kind = kind.strip().lower()
         if kind in ("room", "type") and not rest.strip():
@@ -80,7 +81,8 @@ class _Pattern:
         if self.glob == "*":  # everything, even an accessory without a name
             return True
         if self.is_id:
-            return acc.id.lower() == self.glob
+            # An old id that several accessories share hides or protects all of them, and allows none.
+            return acc.has_id(self.glob) or (self.setting != ALLOW and acc.old_id == self.glob)
         return any(fnmatchcase(n.lower(), self.glob) for n in acc.names() if n)
 
 

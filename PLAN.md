@@ -4,9 +4,8 @@ Where hermes-homebridge stands and what comes next. Update this file in the same
 work it describes.
 
 Goal: a plugin that works for any Homebridge setup, not just the one it was built on. Every
-statement about Homebridge behaviour is checked against the source of the versions named in
-the README (homebridge-config-ui-x 5.29, @homebridge/hap-client 5.3, HAP-NodeJS), not
-guessed.
+statement about Homebridge behaviour is checked against source (homebridge-config-ui-x 5.29 and
+5.31, @homebridge/hap-client 5.3 and 5.6, HAP-NodeJS), not guessed.
 
 ## Done
 
@@ -30,6 +29,7 @@ guessed.
 | 0.10.1 | Connection hardening (#27): secrets only through Hermes' profile secret scope, no `os.environ` fallback; redirects and URLs with a login in them refused; answers capped at 8 MiB; answers of the wrong JSON shape are errors; a write is never resent after a 401; a malformed write answer is `unconfirmed`. README spells out what plain HTTP exposes. Only covered by the fake server so far |
 | 0.10.2 | Fail closed on settings (#28): a true/false setting that is not true or false, a filter list with an empty entry, a wrong type or an empty `room:`/`type:`, or a setting Hermes cannot read stops the call instead of falling back to a default. Room and name patterns now both require the UI layout. README says what hidden accessories still reveal. Only covered by the fake server so far |
 | 0.10.3 | Write checks (#29): every value is checked against the characteristic's format, min, max, step and valid values before the guard and before any PUT, so `0abc` or `0.9` can no longer slip past the unlock guard; the guard fails closed on values it cannot read. A write answer without the written characteristic is `unconfirmed`. `hb_set_many` times its budget on the token's suspend-aware clock. The fake parses values like UI 5.29 (`parseInt`/`parseFloat`, `int` format passed through). Only covered by the fake server so far |
+| 0.10.4 | Accessories recognised as in UI 5.31 (#36): ids from before UI 5.30.2 (`legacyUniqueId`) keep working in the filter lists and tools; rooms and UI names tell same-named accessories apart by serial number, and each layout entry is used once. Checked live on UI 5.31.0: old ids in the tools and in the read-only list, with single and batch writes. Old ids in the deny and allow lists, old ids that several accessories shared, and same-named accessories are only covered by the fake server so far |
 
 ## Next
 
@@ -73,7 +73,8 @@ Rejected requests with their reasons are in `.out-of-scope/`.
   filter instead (`.out-of-scope/ui-layout-hidden-flag.md`, #16).
 - Matter accessories. `GET /api/accessories` lists HAP services only, and the UI controls
   Matter over its socket.
-- HomeKit "No Response". hap-client drops per-characteristic HAP status codes, so a device that
-  stops answering just keeps its last values in the UI API. Only `StatusFault` and a sensor's
-  `StatusActive`, where a plugin sets them, are visible.
+- HomeKit "No Response" on UI 5.29. Its hap-client drops per-characteristic HAP status codes, so
+  a device that stops answering just keeps its last values. UI 5.31 sends a `status` per
+  characteristic when one accessory is read. The plugin does not use it yet. Only `StatusFault`
+  and a sensor's `StatusActive`, where a plugin sets them, are visible.
 - Apple Home names and rooms that never reach Homebridge.
