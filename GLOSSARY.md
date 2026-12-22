@@ -61,8 +61,9 @@ _Avoid_: bulk, group, scene (a scene is a saved, named batch).
 
 **Accessory filter**: the user's three lists of patterns (`accessory_denylist`,
 `accessory_allowlist`, `read_only_accessories`), built from the settings for each call. `Home`
-applies it, and `write()` refuses what it makes read-only. The `AccessoryFilter` class in
-`accessory_filter.py`.
+applies it, and `write()` refuses what it makes read-only. A deny or read-only entry for a room
+that does not exist, or an entry with an unknown prefix that is no name either, stops the call.
+The `AccessoryFilter` class in `accessory_filter.py`.
 
 **Hidden**: excluded by the accessory filter's deny or allow list. A hidden accessory is left
 out of every listing and refused by every tool. Not secret: a refusal names it and the

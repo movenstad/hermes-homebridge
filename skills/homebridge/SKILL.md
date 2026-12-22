@@ -191,7 +191,8 @@ is not a failure.
     `allow_unsecure_actions` either, since it does not apply. Say the accessory is read-only
     and quote the setting from the error.
 - An error that names a setting under `plugins.entries.hermes-homebridge.settings` (a value
-  that is not true or false, an empty filter entry) means nothing was listed or changed. Do not
+  that is not true or false, an empty filter entry, a `room:` entry for a room that does not
+  exist, `rooms:` instead of `room:`) means nothing was listed or changed. Do not
   work around it. Quote the error to the user, since only they can fix the setting. "The UI
   layout could not be read" with room or name patterns can pass: try once more, then tell the
   user.
