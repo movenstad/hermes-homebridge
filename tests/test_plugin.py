@@ -1648,7 +1648,10 @@ def test_id_on_the_allow_list_shows_after_the_upgrade(server, saved):
     assert ("GET", "/api/accessories/layout") not in fake.requests  # ids need no layout
     assert [a["name"] for a in call(ctx, "hb_list_accessories")["accessories"]] == ["Kitchen Lamp"]
     assert "error" in call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
-    assert puts(fake) == [f"/api/accessories/{new}"]
+    assert call(ctx, "hb_get_accessory", accessory=old)["id"] == new
+    changes = [change(old, "On", False)]
+    assert call(ctx, "hb_set_many", changes=changes)["results"][0]["id"] == new
+    assert puts(fake) == [f"/api/accessories/{new}"] * 2
 
 
 def test_old_id_finds_the_accessory_and_answers_use_the_new_one(server):
@@ -1735,6 +1738,26 @@ def test_a_new_twin_does_not_take_the_room_of_the_saved_one(server, upgraded):
     if upgraded:
         fake.upgrade()
     assert rooms_of(ctx, twins) == ["Default Room", "Study"]
+
+
+@pytest.mark.parametrize("config", [
+    {"read_only_accessories": ["room:Lounge"]}, {"accessory_denylist": ["Heater"]},
+])
+def test_a_twin_placed_again_after_the_upgrade_does_not_keep_its_old_room(server, config):
+    """UI 5.31 cannot match twins without serials to their old entries. When the user places them
+    again, it saves the old entries next to the new ones (mergeWithUndiscoveredServices())."""
+    fake, ctx = server(config)
+    first, second = twins = add_twins(fake, "", "")
+    stale = [layout_entry(t) for t in twins]
+    fake.upgrade()
+    place(fake, lounge=[layout_entry(first, customName="Heater")], study=stale)
+    fake.layouts[USERNAME][0]["services"] = [layout_entry(second)]
+    fake.layouts[USERNAME].reverse()  # Study, with the old entries, comes before Lounge
+    assert "error" in call(ctx, "hb_set", accessory=first["uniqueId"], characteristic="On", value=True)
+    assert puts(fake) == []
+    for setting in config:
+        del ctx.config[setting]
+    assert rooms_of(ctx, twins) == ["Lounge", "Default Room"]
 
 
 def test_a_layout_entry_is_used_once(server):

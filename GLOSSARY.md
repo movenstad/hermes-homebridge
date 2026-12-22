@@ -9,7 +9,9 @@ Television, its speaker and each input (listings fold the inputs, see Folded). T
 _Avoid_: device (one device can be several accessories), service (only for the raw HAP term).
 
 **Old id**: the id an accessory had before Homebridge UI 5.30.2 (`legacyUniqueId`). It still finds
-the accessory and still works in the accessory filter. Answers always carry the current id.
+the accessory and still works in the accessory filter. When several accessories had the same one,
+it finds none of them and adds none to the allow list, but still hides or protects them all.
+Answers always carry the current id.
 
 **Characteristic**: one value of an accessory, by its HAP type name, such as `On`,
 `Brightness` or `LockTargetState`.

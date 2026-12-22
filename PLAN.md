@@ -4,9 +4,8 @@ Where hermes-homebridge stands and what comes next. Update this file in the same
 work it describes.
 
 Goal: a plugin that works for any Homebridge setup, not just the one it was built on. Every
-statement about Homebridge behaviour is checked against the source of the versions named in
-the README (homebridge-config-ui-x 5.29 and 5.31, @homebridge/hap-client 5.3 and 5.6,
-HAP-NodeJS), not guessed.
+statement about Homebridge behaviour is checked against source (homebridge-config-ui-x 5.29 and
+5.31, @homebridge/hap-client 5.3 and 5.6, HAP-NodeJS), not guessed.
 
 ## Done
 

@@ -23,7 +23,7 @@ _HIDDEN_SERVICE_TYPES = {
 }
 
 # Serial numbers that do not say which device it is: HAP's default, or none at all (deviceSerial()
-# in the same file).
+# in homebridge-config-ui-x 5.31, ui/src/app/core/accessories/accessories.service.ts).
 _NO_SERIAL = (None, "", "Default-SerialNumber")
 
 # HAP plumbing with no meaning to a person: binary TLV blobs (transition setup, camera and

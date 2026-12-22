@@ -2,8 +2,8 @@
 
 It mirrors the parts the plugin uses: login, Bearer auth with expiry, the accessory list,
 the per-user room layout, a single accessory, and PUT with the same type checks as
-AccessoriesService. ``upgrade()`` turns it into UI 5.31, which identifies accessories
-differently.
+AccessoriesService. ``upgrade()`` switches it to the accessory ids of UI 5.31. The rest stays
+as in 5.29.
 """
 
 from __future__ import annotations

@@ -57,8 +57,10 @@ def apply_layout(layout: Any, accessories: list[Accessory]) -> list[str]:
     rooms.
 
     Each layout entry goes to one accessory at most, as in the UI's findInLayout(). There the
-    first match in list order gets it. Here an accessory with the id in the entry goes first, so
-    a look-alike cannot take the room of the accessory that was put there.
+    first match in list order gets it. The order here is our own: entries with an accessory's
+    current id first, then entries with its old id, then the rest. So a look-alike cannot take the
+    room of the accessory that was put there. Nor can an entry from before the UI upgrade, which
+    the UI may keep after the accessory was placed again (mergeWithUndiscoveredServices()).
     """
     rooms = [r for r in layout or [] if isinstance(r, dict) and r.get("name")]
     has_rooms = len(rooms) > 1 and any(r.get("services") for r in rooms)
@@ -67,12 +69,12 @@ def apply_layout(layout: Any, accessories: list[Accessory]) -> list[str]:
     name_ids = [e.get("nameBasedUniqueId") for _, e in entries]
     free = [(r, e) for r, e in entries if e.get("name")]
     unplaced = accessories
-    for by_id in (True, False):
+    for fits in (lambda a, uid: uid == a.id, Accessory.has_id, lambda a, uid: True):
         waiting, unplaced = unplaced, []
         for acc in waiting:
             i = next(
                 (i for i, (_, e) in enumerate(free)
-                 if (acc.has_id(e.get("uniqueId")) or not by_id) and acc.is_layout_entry(e, name_ids)),
+                 if fits(acc, e.get("uniqueId")) and acc.is_layout_entry(e, name_ids)),
                 None,
             )
             if i is None:
@@ -161,21 +163,18 @@ class Home:
             raise ToolError({"error": "No accessory given. Pass its id or name."})
         if _UNIQUE_ID.match(accessory.lower()):
             uid = accessory.lower()
-            found = next((a for a in self.accessories if a.id == uid), None)
+            found = next((a for a in self.accessories if a.has_id(uid)), None)
             if found:
                 return found
-            self._refuse_hidden(accessory, [a for a in self.hidden if a.id == uid])
-            old = [a for a in self.accessories if a.old_id == uid]
-            if old and not old[0].old_id_shared:
-                return old[0]
-            if old:
+            shared = [a for a in self.accessories if a.old_id == uid]
+            if shared:
                 self.rooms()  # candidates show their room
                 raise ToolError({
                     "error": f"{accessory} is an old id that several accessories had. Ask which one "
                              f"is meant, then use its id.",
-                    "candidates": [a.row() for a in old],
+                    "candidates": [a.row() for a in shared],
                 })
-            self._refuse_hidden(accessory, [a for a in self.hidden if a.old_id == uid])
+            self._refuse_hidden(accessory, [a for a in self.hidden if uid in (a.id, a.old_id)])
             raise ToolError({"error": f"No accessory with id {accessory}."})
         wanted = accessory.lower()
 
