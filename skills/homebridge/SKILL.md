@@ -26,16 +26,20 @@ The `homebridge` toolset talks to the user's Homebridge UI API.
    several accessories had that old id, the tool returns them as candidates: ask the user.
    For several changes at once, such as "turn off the office lights", use `hb_set_many` (see
    below).
-3. Report the `now` value from the result, not the requested one. If `now` differs, say so.
+3. Report the `now` value from the result, not the requested one. `differs: true` means `now` is
+   not what you asked for. Do not report the change as done. The accessory may be slow or may have
+   refused the value: read it again with `hb_get_accessory`, or say that it did not take.
+   A level one off, such as 29 for 30, is usually the device rounding. Then just report `now`.
    `now` and `hb_get_accessory` show Homebridge's view of the device. Many device plugins
    (Wiz, Tuya and other cloud or polling ones) only update that view on their own schedule,
    so a match is not proof the device changed. Say "Homebridge reports" rather than claiming
    the light is physically off, and suggest a look when it matters.
 4. `unconfirmed: true` (no `success`) means the write may have been sent but no clear answer came
-   back, for example a timeout or a dropped connection. The accessory may have changed. `note` says
-   what happened. Tell the user the result is not confirmed, read the accessory with
-   `hb_get_accessory`, and only send the write again if the value still needs changing. Never
-   resend a lock, garage door, valve or button command without that check.
+   back, for example a timeout, a dropped connection, or a device that refused the value or did
+   not respond afterwards. The accessory may have changed. `note` says what happened. Tell the
+   user the result is not confirmed, read the accessory with `hb_get_accessory`, and only send the
+   write again if the value still needs changing. Never resend a lock, garage door, valve or
+   button command without that check.
    An `error` means the change was refused or never sent, so nothing changed.
 
 ### Several changes: `hb_set_many`
@@ -59,8 +63,8 @@ something else entirely. When you cannot tell whether an accessory is a light, a
   unlock/open/disarm guard, or `read_only: true`, see Rules), `skipped_fault` (the device
   reports a fault, so nothing was sent) or `not_started` (the call ran out of time; send just
   those again). `summary` counts them. One change without a clear answer does not stop the rest.
-- `done` means Homebridge accepted the write. `differs: true` means the read-back does not
-  show the requested value yet; say so instead of calling it switched.
+- `done` means Homebridge answered the write without an error. With `differs: true` the read-back
+  does not show the requested value: handle it as above instead of calling it switched.
 - Report the result in a sentence ("4 of 5 lights are off; the Kitchen Lamp is unreachable"),
   not as a table of every change.
 - At most 20 changes per call.
@@ -70,13 +74,24 @@ something else entirely. When you cannot tell whether an accessory is a light, a
 `fault: true` means the device reports StatusFault 1, or a sensor reports StatusActive false.
 `fault_note` says which. StatusFault 1 with Hue and many other plugins means unreachable,
 often a wall switch or a power cut. StatusActive false means the sensor is not working. Either
-way its On, Brightness, temperature and other values are the last known ones: say the device
-is unreachable or not working instead of reporting them as current, and do not count a write
-to it as done.
+way its On, Brightness, temperature and other values may be stale: say the device is
+unreachable or not working instead of reporting them as current, and do not count a write to it
+as done.
 
-Without the flag, values can still be stale. When a device stops answering, Homebridge keeps
-its last values and the tools do not say so ("No Response" in Apple Home is not shown). If a
-value looks wrong or a change did not take, say that and suggest a look.
+`not_responding` in an answer from `hb_get_accessory`, `hb_set` or `hb_set_many` lists the
+characteristics that did not answer Homebridge ("No Response" in Apple Home). Any value shown for
+them is not current: it is an old value or a HomeKit default such as 0 or false. Never report one
+as a reading. Say the device does not respond, and suggest checking its power, battery or
+connection. Use the characteristics that are not on the list as usual. A write is `unconfirmed`
+when its own characteristic is on the list. When only others are, its result stands. `fault` is
+separate: that is the device reporting a problem itself.
+
+Listings never have `not_responding`, and an accessory that does not respond can show such a
+default there. The `before` of a write can come from one too, so do not report it as the earlier
+state when the write is `unconfirmed`. When it matters, for example whether a door is locked, read
+that one accessory with `hb_get_accessory`. Homebridge UI versions before 5.30.0 cannot say it at
+all. So without the flag or the list, values can still be stale. If a value looks wrong or a
+change did not take, say that and suggest a look.
 
 Use `hb_get_accessory` before writing something unusual, to read min, max, step and valid values.
 A value outside them, a fraction for a whole-number characteristic, or the wrong type (a number
@@ -170,7 +185,7 @@ read through this API.
 
 RemoteKey, VolumeSelector, PowerModeSelection and HoldPosition act once and cannot be read.
 Whatever `now` shows for them is at most the last command sent, not a state; an empty `now`
-is not a failure.
+is not a failure. If the device refuses the command, the result still looks the same.
 
 ## Rules
 

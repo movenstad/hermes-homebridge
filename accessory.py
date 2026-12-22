@@ -38,12 +38,18 @@ _LIST_SKIP = {"Resource", "BrightnessChange", "StatusFault", "StatusActive"}
 
 _STATUS_FAULT_NOTE = (
     "The device reports a fault (StatusFault 1). For many plugins, Hue among them, that means "
-    "it is unreachable, for example powered off at the wall. Its other values are the last "
-    "known ones and may be stale."
+    "it is unreachable, for example powered off at the wall. Its other values "
+    "may be stale."
 )
 _STATUS_ACTIVE_NOTE = (
-    "The sensor reports it is not working (StatusActive false). Its other values are the last "
-    "known ones and may be stale."
+    "The sensor reports it is not working (StatusActive false). Its other values may be stale."
+)
+# Not "the last known values": when a read fails while HAP-NodeJS builds the accessory list, it fills
+# in a default (Characteristic.toHAP() and getDefaultValue(), 2.2.2 and 2.4.0), and that value stays.
+NOT_RESPONDING_NOTE = (
+    "The characteristics in not_responding did not answer Homebridge (\"No Response\" in Apple "
+    "Home). Any value shown for them is not current: it is an old value or a HomeKit default such "
+    "as 0 or false."
 )
 
 
@@ -232,18 +238,40 @@ class Accessory:
     def fault_note(self) -> str:
         """Why ``fault`` is true, "" when it is not. StatusFault 1 (general fault) wins over
         StatusActive false (an optional sensor characteristic; a missing one is no fault). These
-        are the only fault signals read here. When a device does not answer at all (HomeKit's "No
-        Response"), the values are the last known ones. UI 5.29 does not say so. UI 5.31 does, as a
-        ``status`` per characteristic, which is not used yet."""
+        are the only fault signals read here. A device that does not answer at all is something
+        else, see ``not_responding``. A StatusActive that did not answer is no fault either, since
+        false is also HomeKit's default for it."""
         if _int_or_none(self.value("StatusFault")) == 1:
             return _STATUS_FAULT_NOTE
-        if _int_or_none(self.value("StatusActive")) == 0:
+        inactive = _int_or_none(self.value("StatusActive")) == 0
+        if inactive and "StatusActive" not in self.not_responding():
             return _STATUS_ACTIVE_NOTE
         return ""
 
     @property
     def fault(self) -> bool:
         return bool(self.fault_note)
+
+    def not_responding(self) -> list[str]:
+        """The characteristics that did not answer the last read, HomeKit's "No Response".
+        hap-client 5.4.0 and later (UI 5.30.0) put the HAP status on each one when one accessory is
+        read or written (refreshServiceCharacteristics() in src/index.ts). Listings and UI 5.29 have
+        none. A write-only one never counts: 5.4.0 reads it back after a write, which always fails."""
+        return [
+            c["type"] for c in self._characteristics()
+            if c.get("type") and c.get("canRead") and c.get("status")
+        ]
+
+    def not_read_back(self, typ: str) -> bool:
+        """Whether a write answer shows that this characteristic was never read back: the device
+        plugin refused the write, or the read-back failed. hap-client 5.5.0 and later (UI 5.30.2)
+        give it a status once a write is accepted and read back (setCharacteristic() in
+        src/index.ts). That release also brought ``legacyUniqueId``. Older ones cannot tell, so
+        this is False there."""
+        return bool(self.old_id) and any(
+            c.get("type") == typ and c.get("canRead") and c.get("status") is None
+            for c in self._characteristics()
+        )
 
     def writable(self) -> dict[str, dict]:
         """Every writable characteristic by type, plumbing included (the UI accepts it)."""
@@ -338,6 +366,11 @@ class Accessory:
         if self.fault:
             out["fault"] = True
             out["fault_note"] = self.fault_note
+        shown = {c["type"] for c in chars}
+        not_responding = [t for t in self.not_responding() if t in shown]
+        if not_responding:
+            out["not_responding"] = not_responding
+            out["not_responding_note"] = NOT_RESPONDING_NOTE
         info = self.raw.get("accessoryInformation") or {}
         meta = {k: info.get(k) for k in ("Manufacturer", "Model") if info.get(k)}
         if meta:

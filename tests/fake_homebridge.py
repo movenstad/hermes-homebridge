@@ -2,8 +2,8 @@
 
 It mirrors the parts the plugin uses: login, Bearer auth with expiry, the accessory list,
 the per-user room layout, a single accessory, and PUT with the same type checks as
-AccessoriesService. ``upgrade()`` switches it to the accessory ids of UI 5.31. The rest stays
-as in 5.29.
+AccessoriesService. ``upgrade()`` switches it to the accessory ids of UI 5.31 and the ``status``
+it sends per characteristic. The rest stays as in 5.29.
 """
 
 from __future__ import annotations
@@ -25,6 +25,9 @@ OTP_USERNAME = "with-2fa"  # a user with two-factor authentication on
 # Self-signed test certificate for "localhost" only, like the UI's own (ssl.selfSigned)
 TLS_DIR = Path(__file__).parent / "tls"
 TLS_CERT = TLS_DIR / "cert.pem"
+
+NO_RESPONSE = -70402  # HAPStatus.SERVICE_COMMUNICATION_FAILURE in HAP-NodeJS src/lib/HAPServer.ts
+WRITE_ONLY = -70405  # HAPStatus.WRITE_ONLY_CHARACTERISTIC
 
 HANG_UP = object()  # an entry in ``answers``: close the connection without reading the body
 
@@ -222,6 +225,11 @@ class FakeHomebridge:
         # stand-in for what the device plugin does meanwhile (for example set StatusFault).
         # When it returns an answer (see ``answers``), that is sent instead of the updated service.
         self.after_put = None
+        # (accessory, characteristic) pairs: ones the device does not answer reads for, and ones
+        # whose writes the device plugin rejects.
+        self.not_responding: set[tuple[str, str]] = set()
+        self.refused: set[tuple[str, str]] = set()
+        self.sends_status = False  # upgrade() turns it on
         # Canned answers by (method, path): (status, payload, headers). A bytes payload is sent
         # as it is. Stands in for what a proxy or a broken server might answer instead. Bytes in
         # place of the tuple go on the wire without a status line or headers, so b"" drops the
@@ -263,7 +271,9 @@ class FakeHomebridge:
     def upgrade(self):
         """What upgrading the UI from 5.29 to 5.31 does: every accessory gets a new id and keeps
         the old one as legacyUniqueId (hap-client 5.6.0). Saved layouts stay as they are: the UI
-        only writes one when a user changes the Accessories page (saveLayout())."""
+        only writes one when a user changes the Accessories page (saveLayout()). Reads of one
+        accessory and write answers get a status per characteristic."""
+        self.sends_status = True
         for s in self.services:
             s["legacyUniqueId"] = s["uniqueId"]
             s["uniqueId"] = _uid(s["aid"], s["iid"], s["type"], sep="|")
@@ -273,6 +283,20 @@ class FakeHomebridge:
         found = next((s for s in self.services if s["uniqueId"] == uid), None)
         legacy = [s for s in self.services if s.get("legacyUniqueId") == uid]
         return found or (legacy[0] if len(legacy) == 1 else None)
+
+    def refreshed(self, s, listed=None):
+        """The service as hap-client's refreshServiceCharacteristics() leaves it (src/index.ts):
+        5.4.0 and later (UI 5.30.0) put a status on each characteristic that can be read, zero when
+        it answered. 5.3.0 (UI 5.29) drops the status. One that does not respond keeps the value it
+        had in ``listed``, the service before a write. The accessory list never goes through this."""
+        listed, s = listed or s, copy.deepcopy(s)
+        for c, had in zip(s["serviceCharacteristics"], listed["serviceCharacteristics"]):
+            answers = (s["serviceName"], c["type"]) not in self.not_responding
+            if not answers:
+                c["value"] = s["values"][c["type"]] = had["value"]
+            if self.sends_status and c["canRead"]:
+                c["status"] = 0 if answers else NO_RESPONSE
+        return s
 
     def _handler(self):
         fake = self
@@ -359,7 +383,7 @@ class FakeHomebridge:
                     s = fake.find(self.path.rsplit("/", 1)[1])
                     if not s:
                         return self._send(400, {"message": "Service with uniqueId not found.", "statusCode": 400})
-                    return self._send(200, s)
+                    return self._send(200, fake.refreshed(s))
                 self._send(404, {"message": "Not Found"})
 
             def do_PUT(self):
@@ -392,11 +416,17 @@ class FakeHomebridge:
                         v = v == 1
                     if not isinstance(v, bool):
                         return self._send(400, {"message": "Invalid value. The value must be a boolean (true or false)."})
+                if (s["serviceName"], c["type"]) in fake.refused:
+                    # The bridge answers 207. hap-client 5.5.0 and later (UI 5.30.2) throw on it before
+                    # any read-back (assertWritten()), and the UI returns the service as the list had
+                    # it, without a status. 5.3.0 does not look at the 207.
+                    return self._send(200, s)
                 if c["format"] == "bool":
                     v = int(v)  # stored and read back from HAP as 1/0
+                listed = copy.deepcopy(s)
                 c["value"] = v
                 s["values"][c["type"]] = v
                 answer = fake.after_put(s) if fake.after_put else None
-                self._reply((200, copy.deepcopy(s)) if answer is None else answer)
+                self._reply((200, fake.refreshed(s, listed)) if answer is None else answer)
 
         return Handler

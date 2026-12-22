@@ -22,7 +22,7 @@ A Hermes Agent plugin that reads and controls Homebridge accessories through the
 | `schemas.py` | Tool schemas, the text the model sees |
 | `plugin.yaml` | Manifest: version, tools, env, settings schema |
 | `skills/homebridge/SKILL.md` | How the agent should use the tools, characteristic values |
-| `tests/fake_homebridge.py` | Fake Homebridge UI API, mirrors homebridge-config-ui-x 5.29; `upgrade()` switches to the ids of 5.31 |
+| `tests/fake_homebridge.py` | Fake Homebridge UI API, mirrors homebridge-config-ui-x 5.29; `upgrade()` switches to the ids and the `status` per characteristic of 5.31 |
 | `tests/test_plugin.py` | Behaviour tests against the fake |
 | `tests/tls/` | Throwaway self-signed certificate for `localhost`, tests only |
 | `assets/banner.jpg` | 1200x600 banner for the README and the catalog card |
@@ -83,7 +83,10 @@ say what kind of setup it was (Homebridge and UI versions, plugin type), not who
   without a restart. Secrets come from `HOMEBRIDGE_USERNAME` / `HOMEBRIDGE_PASSWORD` only;
   never log or return them.
 - Report Homebridge's view honestly: read-backs can be stale, `fault: true` means values may be
-  old, and the plugin does not show HomeKit "No Response".
+  old, and `not_responding` names what did not answer (HomeKit "No Response"). Only reads of one
+  accessory and write answers can show that, from UI 5.30.0. A missing `status` on a read is never
+  a problem. The values of what did not answer can be HomeKit defaults, so do not call them the
+  last known ones. Do not explain single HAP status codes.
 - Every write goes through `write()` in `write.py` (`write_and_read_back()` is the same write,
   returning the updated accessory too), which holds the unlock/open/disarm guard
   (`_UNSECURE_WRITES`). A new write path (a scene) goes through `write_batch()` or calls
