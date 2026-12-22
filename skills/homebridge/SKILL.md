@@ -31,10 +31,12 @@ The `homebridge` toolset talks to the user's Homebridge UI API.
    (Wiz, Tuya and other cloud or polling ones) only update that view on their own schedule,
    so a match is not proof the device changed. Say "Homebridge reports" rather than claiming
    the light is physically off, and suggest a look when it matters.
-4. `unconfirmed: true` (no `success`) means Homebridge took the write but did not answer with
-   the updated accessory. Tell the user the result is not confirmed, read the accessory with
+4. `unconfirmed: true` (no `success`) means the write may have been sent but no clear answer came
+   back, for example a timeout or a dropped connection. The accessory may have changed. `note` says
+   what happened. Tell the user the result is not confirmed, read the accessory with
    `hb_get_accessory`, and only send the write again if the value still needs changing. Never
    resend a lock, garage door, valve or button command without that check.
+   An `error` means the change was refused or never sent, so nothing changed.
 
 ### Several changes: `hb_set_many`
 
@@ -51,11 +53,12 @@ something else entirely. When you cannot tell whether an accessory is a light, a
 
 - If any name matches nothing or several accessories, nothing is written. Fix the names
   (pick candidates by id) and send the whole list again.
-- Otherwise each change gets a `status`: `done`, `failed` (with `error`), `unconfirmed`
-  (Homebridge took the write but did not confirm it, so handle it as above), `blocked` (the
+- Otherwise each change gets a `status`: `done`, `failed` (with `error`: refused or never sent,
+  or with `fault: true` when it was sent and the device then reports a fault), `unconfirmed`
+  (maybe sent, but no clear answer came back, so handle it as above), `blocked` (the
   unlock/open/disarm guard, or `read_only: true`, see Rules), `skipped_fault` (the device
   reports a fault, so nothing was sent) or `not_started` (the call ran out of time; send just
-  those again). `summary` counts them.
+  those again). `summary` counts them. One change without a clear answer does not stop the rest.
 - `done` means Homebridge accepted the write. `differs: true` means the read-back does not
   show the requested value yet; say so instead of calling it switched.
 - Report the result in a sentence ("4 of 5 lights are off; the Kitchen Lamp is unreachable"),

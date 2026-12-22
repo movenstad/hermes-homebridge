@@ -5,19 +5,23 @@
 unlock/open/disarm guard and read-back. ``describe()`` builds the fields every answer about one
 change shares. ``write_and_read_back()`` is the same write that also hands back the updated
 accessory. Neither raises for Homebridge errors; they return the outcome, so a caller
-that writes to many accessories can report each one.
+that writes to many accessories can report each one. ``unexpected()`` is the outcome when the
+plugin itself fails halfway.
 """
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from typing import Any
 
 from .accessory import Accessory, normalize
 from .accessory_filter import READ_ONLY
-from .client import HomebridgeClient, HomebridgeError, UnconfirmedWrite
+from .client import MAY_HAVE_CHANGED, HomebridgeClient, HomebridgeError, UnconfirmedWrite
 from .settings import set_hint
+
+logger = logging.getLogger(__name__)
 
 # Writes that make the home less secure. Blocked unless the user turns on the
 # allow_unsecure_actions setting. Values from HAP-NodeJS CharacteristicDefinitions.ts:
@@ -72,6 +76,8 @@ def checked(value: Any, char: dict) -> Any:
     (tlv8, data) go through unchecked."""
     fmt = char.get("format")
     value = coerce(value, fmt)
+    if isinstance(value, int) and abs(value) >= 2**64:  # above uint64; float() raises on huge ones
+        raise ValueError("must be a smaller number")
     if fmt == "bool":
         if isinstance(value, bool):
             return value
@@ -114,6 +120,8 @@ def checked(value: Any, char: dict) -> Any:
         # (validateClientSuppliedValue), it only rounds plugin-side values onto this grid,
         # counted from minValue (validateUserInput).
         steps = (value - (lo or 0)) / step
+        if not math.isfinite(steps):  # round() raises on infinity
+            raise ValueError("must be a smaller number")
         if abs(steps - round(steps)) > 1e-6:
             raise ValueError(f"must be in steps of {step} from {lo or 0}")
     return value
@@ -163,6 +171,23 @@ def describe(acc: Accessory, characteristic: str, value: Any) -> dict:
     }
 
 
+def unexpected(acc: Accessory, characteristic: str, value: Any) -> dict:
+    """The answer for a change that raised something nobody planned for, logged with its
+    traceback. Call it from the ``except`` block. The write may have been sent, so this is
+    ``unconfirmed``."""
+    logger.exception("Changing an accessory failed")
+    try:
+        change = describe(acc, characteristic, value)
+    except Exception:  # what went wrong may be in here too
+        change = {"accessory": acc.name, "id": acc.id, "characteristic": characteristic,
+                  "requested": value, "before": None}
+    return {
+        "unconfirmed": True,
+        **change,
+        "note": f"The plugin hit an unexpected error during this change. {MAY_HAVE_CHANGED}",
+    }
+
+
 def write(
     client: HomebridgeClient,
     acc: Accessory,
@@ -172,10 +197,14 @@ def write(
     allow_unsecure: bool,
 ) -> dict:
     """Set one characteristic and read it back. Returns the tool's answer for this accessory:
-    ``success`` with ``before`` and ``now``, ``unconfirmed`` when Homebridge took the write but
-    its answer does not show the result, or an ``error`` (``blocked`` and ``read_only`` by
-    the accessory filter, not writable, ``blocked`` by the guard, or refused by Homebridge)."""
-    return write_and_read_back(client, acc, characteristic, value, allow_unsecure=allow_unsecure)[0]
+    ``success`` with ``before`` and ``now``, ``unconfirmed`` when the write may have reached
+    Homebridge but no clear answer came back, or an ``error`` (``blocked`` and ``read_only`` by
+    the accessory filter, not writable, ``blocked`` by the guard, never sent, or refused by
+    Homebridge)."""
+    try:
+        return write_and_read_back(client, acc, characteristic, value, allow_unsecure=allow_unsecure)[0]
+    except Exception:
+        return unexpected(acc, characteristic, value)
 
 
 def write_and_read_back(
@@ -187,7 +216,8 @@ def write_and_read_back(
     allow_unsecure: bool,
 ) -> tuple[dict, Accessory]:
     """``write()``, plus the accessory as the read-back shows it (``acc`` itself when there was
-    no read-back), so a batch can start the next change to it from there."""
+    no read-back), so a batch can start the next change to it from there. Unexpected errors come
+    through: the caller turns them into a result with ``unexpected()``."""
     # Read-only (the accessory filter's verdict, set by Home) comes first: before matching
     # names and before the guard, so the answer never suggests allow_unsecure_actions.
     if acc.read_only:

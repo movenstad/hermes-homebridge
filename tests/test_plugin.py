@@ -5,8 +5,11 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import socket
 import ssl
 import sys
+import threading
+import time
 import types
 from pathlib import Path
 
@@ -16,7 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).parent))
 
 from fake_homebridge import (  # noqa: E402
-    OTP_USERNAME, PASSWORD, TLS_CERT, USERNAME, FakeHomebridge, layout_entry, outlet,
+    BRIDGE_TIMED_OUT, HANG_UP, OTP_USERNAME, PASSWORD, REFUSED_PIN, TLS_CERT, USERNAME, FakeHomebridge,
+    layout_entry, outlet,
 )
 
 
@@ -1359,13 +1363,13 @@ def test_malformed_put_answer_is_unconfirmed(server, answer):
     fake.after_put = lambda s: (200, answer(copy.deepcopy(s)) if callable(answer) else answer)
     out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
     assert out["unconfirmed"] is True and "success" not in out and "error" not in out
-    assert "did not confirm" in out["note"] and out["requested"] is True
+    assert "did not answer with the updated accessory" in out["note"] and out["requested"] is True
     assert out["accessory"] == "Living Room Lamp" and out["before"] is False
     out = call(ctx, "hb_set_many", changes=[change("Living Room Lamp", "On", False),
                                             change("Kitchen Lamp", "On", False)])
     assert [r["status"] for r in out["results"]] == ["unconfirmed", "unconfirmed"]
     assert out["summary"] == {"unconfirmed": 2}
-    assert "did not confirm" in out["results"][0]["note"]
+    assert "did not answer with the updated accessory" in out["results"][0]["note"]
 
 
 @pytest.mark.parametrize("applied", [False, True])
@@ -1386,6 +1390,285 @@ def test_put_rejected_with_401_is_not_sent_again(server, applied):
     fake.after_put = None
     out = call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)
     assert out["success"] and fake.logins == 2  # the next call logs in fresh
+
+
+# ------------------------------------------------------------------ writes without a clear answer (#39)
+
+
+def shared_client(ctx):
+    """The client the tools use for these settings."""
+    from hermes_homebridge.client import connect
+    from hermes_homebridge.settings import Settings
+    return connect(Settings(ctx))
+
+
+CUT_OFF = {
+    "dropped": b"",
+    "cut off": b'HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{"uniqueId',
+    "cut off before the body": b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n",
+    "chunks cut off": b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1f4\r\n{",
+    "not HTTP": b"\x15\x03 what\r\n\r\n",
+    "timed out": lambda: time.sleep(1.5) or b"",
+}
+UNCLEAR = {
+    **CUT_OFF,
+    "not JSON": (200, b"<html>"),
+    "HTTP 500": (500, {"message": "Internal server error", "statusCode": 500}),
+    "HTTP 502": (502, b"<html>Bad Gateway</html>"),
+    "HTTP 504": (504, b""),
+    "bridge timed out": BRIDGE_TIMED_OUT,
+    # which 400 it was cannot be read
+    "HTTP 400 cut off": b"HTTP/1.1 400 Bad Request\r\nContent-Length: 500\r\n\r\n{",
+}
+
+
+@pytest.mark.parametrize("answer", UNCLEAR.values(), ids=UNCLEAR)
+def test_write_without_a_clear_answer_is_unconfirmed(server, answer):
+    fake, ctx = server()
+    shared_client(ctx).timeout = 1
+    fake.after_put = lambda s: answer if s["serviceName"] == "Kitchen Lamp" else None
+    kitchen = _svc(fake, "Kitchen Lamp")["uniqueId"]
+    out = call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False)
+    note = out.pop("note")
+    assert out == {"unconfirmed": True, "accessory": "Kitchen Lamp", "id": kitchen,
+                   "characteristic": "On", "requested": False, "before": True}
+    assert "Homebridge" in note and "Read the accessory before sending it again" in note
+    assert "IncompleteRead" not in note
+    assert len(puts(fake)) == 1
+
+    fake.requests.clear()
+    out = call(ctx, "hb_set_many", changes=[
+        change("Living Room Lamp", "On", True),
+        change("Kitchen Lamp", "On", True),
+        change("Living Room Lamp", "Brightness", 80),
+    ])
+    assert [r["status"] for r in out["results"]] == ["done", "unconfirmed", "done"]
+    assert out["summary"] == {"done": 2, "unconfirmed": 1}
+    assert out["results"][1]["note"] == note
+    assert len(puts(fake)) == 3
+
+
+def test_connection_reset_while_sending_the_write_is_unconfirmed(server):
+    fake, ctx = server()
+    uid = _svc(fake, "Hallway Thermostat")["uniqueId"]
+    fake.answers[("PUT", f"/api/accessories/{uid}")] = HANG_UP
+    # too long for the socket buffers, so the reset comes while the write is still being sent
+    out = call(ctx, "hb_set", accessory="Hallway Thermostat", characteristic="ConfiguredName", value="x" * 20_000_000)
+    assert out["unconfirmed"] is True and "error" not in out
+    assert len(puts(fake)) == 1
+
+
+REFUSED = {
+    "HTTP 302": (302, {}, {"Location": "http://192.168.1.50:8581/"}),
+    "HTTP 302 to a broken address": (302, {}, {"Location": "http://["}),
+    "HTTP 400": (400, {"message": "Invalid value. The value must be a number."}),
+    "refused pin": REFUSED_PIN,
+    "HTTP 401": (401, {"message": "Unauthorized"}),
+    "HTTP 403": (403, {"message": "Forbidden"}),
+    "HTTP 404": (404, {"message": "Not Found"}),
+    "HTTP 429": (429, {"message": "Too many requests"}),
+}
+
+
+@pytest.mark.parametrize("answer", REFUSED.values(), ids=REFUSED)
+def test_refused_write_is_failed(server, answer):
+    fake, ctx = server()
+    uid = _svc(fake, "Kitchen Lamp")["uniqueId"]
+    fake.answers[("PUT", f"/api/accessories/{uid}")] = answer
+    out = call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False)
+    assert out["error"] and "unconfirmed" not in out
+    many = call(ctx, "hb_set_many", changes=[change("Kitchen Lamp", "On", False)])
+    assert many["summary"] == {"failed": 1} and many["results"][0]["error"] == out["error"]
+    assert len(puts(fake)) == 2
+
+
+def silent_port():
+    """Takes connections and never says a word, so a TLS handshake times out."""
+    return socket.create_server(("127.0.0.1", 0))
+
+
+def slamming_port(reply=b""):
+    """Closes every connection at once, so a TLS handshake is cut short. With a ``reply``, it
+    reads one request and sends that first."""
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def slam():
+        while True:
+            try:
+                conn = listener.accept()[0]
+            except OSError:  # the test closed the listener
+                return
+            with conn:
+                if reply:
+                    conn.recv(65536)
+                    conn.sendall(reply)
+
+    threading.Thread(target=slam, daemon=True).start()
+    return listener
+
+
+@pytest.mark.parametrize("where", [
+    "http://127.0.0.1:9", "http://127.0.0.1:port", "http://no-such-host-hermes-test.local:8581",
+    "https to plain HTTP", silent_port, slamming_port,
+])
+def test_write_that_never_left_is_failed(server, where):
+    """Homebridge answers the accessory list and cannot be reached for the write."""
+    fake, ctx = server()
+    client = shared_client(ctx)
+    client.timeout = 1
+    listener = where() if callable(where) else None
+    if listener:
+        where = f"https://127.0.0.1:{listener.getsockname()[1]}"
+    elif where == "https to plain HTTP":
+        where = f"https://127.0.0.1:{fake.port}"
+
+    def list_then_move():
+        client.base_url = where
+        return 200, fake.services
+
+    for tool, args in (
+        ("hb_set", change("Kitchen Lamp", "On", False)),
+        ("hb_set_many", {"changes": [change("Kitchen Lamp", "On", False)]}),
+    ):
+        client.base_url = fake.url
+        fake.answers[("GET", "/api/accessories")] = list_then_move
+        out = call(ctx, tool, **args)
+        if tool == "hb_set_many":
+            assert out["summary"] == {"failed": 1}
+            out = out["results"][0]
+        assert "Could not reach Homebridge" in out["error"] and "unconfirmed" not in out
+    assert puts(fake) == []
+    if listener:
+        listener.close()
+
+
+@pytest.mark.parametrize("reply", [
+    b"garbage\r\n\r\n", b"HTTP/1.1 200 OK\r\nX: " + b"a" * 70000 + b"\r\n\r\n",
+    b"HTTP/1.1 502 Bad Gateway\r\n\r\n",
+], ids=["not HTTP", "huge header", "HTTP 502"])
+def test_write_stopped_at_an_https_proxy_is_failed(server, monkeypatch, reply):
+    """A proxy that never opens the tunnel sees the CONNECT, not the write."""
+    proxy = slamming_port(reply)
+    for name in ("HTTPS_PROXY", "NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{proxy.getsockname()[1]}")
+    fake, ctx = server()
+    client = shared_client(ctx)
+
+    def list_then_move():
+        client.base_url = "https://192.168.1.50:8581"
+        return 200, fake.services
+
+    fake.answers[("GET", "/api/accessories")] = list_then_move
+    out = call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False)
+    assert "Could not reach Homebridge" in out["error"] and "unconfirmed" not in out
+    assert "aaaa" not in out["error"]
+    proxy.close()
+
+
+@pytest.mark.parametrize("answer", [
+    b"", CUT_OFF["cut off"], (500, {}), (403, {}), (200, b"<html>"), (200, b""), (200, []), (201, {}),
+])
+def test_failed_login_before_a_write_is_failed(server, answer):
+    fake, ctx = server()
+    client = shared_client(ctx)
+
+    def expire(service=None):  # the token runs out just before the next request
+        client._token_deadline = 0
+        fake.answers[("POST", "/api/auth/login")] = answer
+
+    def list_then_expire():
+        expire()
+        return 200, fake.services
+
+    fake.answers[("GET", "/api/accessories")] = list_then_expire
+    out = call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False)
+    assert "error" in out and "unconfirmed" not in out
+    assert puts(fake) == []
+
+    fake.answers.clear()
+    fake.after_put = expire
+    out = call(ctx, "hb_set_many", changes=[
+        change("Living Room Lamp", "On", True), change("Kitchen Lamp", "On", False),
+    ])
+    assert [r["status"] for r in out["results"]] == ["done", "failed"]
+    assert out["results"][1]["error"]
+    assert len(puts(fake)) == 1
+
+
+def test_unexpected_error_stays_with_its_change(server, caplog):
+    """An answer the plugin trips over after Homebridge took the write."""
+    fake, ctx = server()
+    fake.after_put = lambda s: (200, {**s, "values": ["x"]}) if s["serviceName"] == "Kitchen Lamp" else None
+    one = call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False)
+    assert one["unconfirmed"] is True and "error" not in one
+    assert "Read the accessory before sending it again" in one["note"]
+    assert "AttributeError" in caplog.text
+    caplog.clear()
+    out = call(ctx, "hb_set_many", changes=[
+        change("Living Room Lamp", "On", True),
+        change("Kitchen Lamp", "On", False),
+        change("Living Room Lamp", "Brightness", 80),
+    ])
+    assert [r["status"] for r in out["results"]] == ["done", "unconfirmed", "done"]
+    broken = out["results"][1]
+    assert broken["note"] == one["note"] and broken["accessory"] == "Kitchen Lamp"
+    assert broken["requested"] is False and broken["now"] is None
+    assert "AttributeError" in caplog.text
+    assert len(puts(fake)) == 4
+
+
+def test_unexpected_error_in_the_check_stays_with_its_change(server, monkeypatch):
+    """The check fails again while the answer is put together, so that holds only the basics."""
+    write = sys.modules["hermes_homebridge.write"]
+    checked = write.checked
+
+    def broken(value, char):
+        if value is False:
+            raise RuntimeError("a bug")
+        return checked(value, char)
+
+    monkeypatch.setattr(write, "checked", broken)
+    fake, ctx = server()
+    out = call(ctx, "hb_set_many", changes=[
+        change("Living Room Lamp", "On", True),
+        change("Kitchen Lamp", "On", False),
+        change("Living Room Lamp", "Brightness", 80),
+    ])
+    assert [r["status"] for r in out["results"]] == ["done", "unconfirmed", "done"]
+    broken_one = out["results"][1]
+    assert "unexpected error" in broken_one.pop("note")
+    assert broken_one == {"accessory": "Kitchen Lamp", "id": _svc(fake, "Kitchen Lamp")["uniqueId"],
+                          "characteristic": "On", "requested": False, "before": None,
+                          "status": "unconfirmed", "now": None}
+    assert len(puts(fake)) == 2
+
+
+@pytest.mark.parametrize("name, characteristic, value", [
+    ("Living Room Lamp", "Brightness", 10**400),
+    ("Hallway Thermostat", "TargetTemperature", 1e308),  # too many steps of 0.5 for a float
+])
+def test_huge_number_is_refused_and_keeps_the_batch(server, name, characteristic, value):
+    fake, ctx = server()
+    for char in _svc(fake, name)["serviceCharacteristics"]:
+        char.pop("maxValue", None)
+    huge = change(name, characteristic, value)
+    assert "must be a smaller number" in call(ctx, "hb_set", **huge)["error"]
+    out = call(ctx, "hb_set_many", changes=[change("Kitchen Lamp", "On", False), huge])
+    assert [r["status"] for r in out["results"]] == ["done", "failed"]
+    assert len(puts(fake)) == 1
+
+
+@pytest.mark.parametrize("answer", CUT_OFF.values(), ids=CUT_OFF)
+def test_broken_answer_to_a_read_is_a_readable_error(server, answer):
+    fake, ctx = server()
+    shared_client(ctx).timeout = 1
+    fake.answers[("GET", "/api/accessories")] = answer
+    error = call(ctx, "hb_list_accessories")["error"]
+    assert error.startswith(f"Homebridge at {fake.url} ") and error.endswith(".")
+    assert "IncompleteRead" not in error and "unconfirmed" not in error
+    assert ("timeout_seconds" in error) is (answer is CUT_OFF["timed out"])
+    assert error in ctx.commands["homebridge"]("")
 
 
 def test_oversized_answers_are_refused(server, monkeypatch):

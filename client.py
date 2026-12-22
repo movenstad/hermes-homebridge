@@ -19,6 +19,7 @@ login token reused across calls) and is the only place a client is created.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import ssl
 import threading
@@ -26,7 +27,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from .settings import CONFIG_PATH, Settings, set_hint
 
@@ -43,25 +44,40 @@ _TOKEN_MARGIN = 120.0
 # about 2 KB of JSON per service, so 8 MiB holds thousands of services.
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
+MAY_HAVE_CHANGED = (
+    "The accessory may have changed all the same. Read the accessory before sending it again."
+)
+# How the UI's 400 starts when a write to a bridge fails without a clear answer. hap-client 5.6.0
+# gives up after 15 seconds (REQUEST_TIMEOUT_MS), although the bridge may have taken the write.
+# A refused Homebridge pin has a full stop where this has a colon (requestFailure() in hap-client
+# src/index.ts, setCharacteristic() in 5.3.0). setAccessoryCharacteristic() in the UI's
+# accessories.service.ts passes the text on.
+_BRIDGE_UNCLEAR = "Failed to control accessory:"
+
 
 class HomebridgeError(Exception):
-    """A request failed. ``status`` is the HTTP status, or 0 for a network error."""
+    """A request failed. ``status`` is the HTTP status, or 0 for a network error. ``unclear``
+    means Homebridge may have carried it out all the same."""
 
-    def __init__(self, message: str, status: int = 0):
+    def __init__(self, message: str, status: int = 0, unclear: bool = False):
         super().__init__(message)
         self.status = status
+        self.unclear = unclear
 
 
 class UnconfirmedWrite(HomebridgeError):
-    """Homebridge took a write but its answer does not show the result."""
+    """A write may have reached Homebridge, but no clear answer came back."""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """urllib follows GET redirects to any host with the Authorization header still on, so
-    every redirect becomes an HTTPError instead. The UI API itself never redirects."""
+    every redirect becomes an HTTPError instead, before urllib parses the new address. The UI
+    API itself never redirects."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def http_error_302(self, req, fp, code, msg, headers):
         raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 class HomebridgeClient:
@@ -166,9 +182,20 @@ class HomebridgeClient:
         url = self.base_url + path
         headers = {"Accept": "application/json"}
         data = None
+        sent = False
+
+        def sending(content: bytes) -> Iterator[bytes]:
+            # http.client asks for the body only once it is connected, TLS included. urllib wraps
+            # errors from before and after that point in the same URLError.
+            nonlocal sent
+            sent = True
+            yield content
+
         if body is not None:
-            data = json.dumps(body).encode("utf-8")
+            content = json.dumps(body).encode("utf-8")
+            data = sending(content)
             headers["Content-Type"] = "application/json"
+            headers["Content-Length"] = str(len(content))
         if token:
             headers["Authorization"] = f"Bearer {token}"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
@@ -177,26 +204,32 @@ class HomebridgeClient:
                 status = resp.status
                 raw = _read(resp, status)
         except urllib.error.HTTPError as exc:
-            raise HomebridgeError(_error_message(exc), status=exc.code) from None
-        except urllib.error.URLError as exc:
-            hint = _tls_hint(exc.reason)
+            message, unclear = _error_message(exc)
+            raise HomebridgeError(message, status=exc.code, unclear=unclear) from None
+        except (OSError, http.client.HTTPException) as exc:
+            reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            # urllib raises these two only before it waits for the answer
+            early = isinstance(exc, (urllib.error.URLError, http.client.InvalidURL))
+            if sent or (body is None and not early):
+                raise self._no_answer(reason) from None
+            if not early:  # only a proxy asked to open a tunnel (CONNECT) answers before the body
+                reason = "the proxy sent an answer that is not valid HTTP"
+            hint = _tls_hint(reason)
             host = urllib.parse.urlsplit(self.base_url).hostname or ""
-            reason = str(exc.reason).lower()
-            if host.endswith(".local") and ("name resolution" in reason or "not known" in reason):
+            text = str(reason).lower()
+            if host.endswith(".local") and ("name resolution" in text or "not known" in text):
                 hint = (
                     " This machine cannot resolve .local (mDNS) names. Use the Homebridge host's IP "
                     f"address: hermes config set {CONFIG_PATH}.url http://<ip>:8581"
                 )
             raise HomebridgeError(
-                f"Could not reach Homebridge at {self.base_url}: {exc.reason}.{hint}"
+                f"Could not reach Homebridge at {self.base_url}: {reason}.{hint}"
             ) from None
-        except (TimeoutError, OSError) as exc:
-            raise HomebridgeError(f"Could not reach Homebridge at {self.base_url}: {exc}") from None
         try:
             payload = json.loads(raw.decode("utf-8")) if raw else None
         except ValueError:
             raise HomebridgeError(
-                f"Homebridge sent a non-JSON answer to {method} {path}.", status=status
+                f"Homebridge sent a non-JSON answer to {method} {path}.", status=status, unclear=True
             ) from None
         if expect is not None and not isinstance(payload, expect):
             want = "list" if expect is list else "object"
@@ -204,15 +237,28 @@ class HomebridgeClient:
                 f"Homebridge answered {method} {path} with {type(payload).__name__}, not the "
                 f"expected {want}.",
                 status=status,
+                unclear=True,
             )
         return payload
 
+    def _no_answer(self, reason: Any) -> HomebridgeError:
+        if isinstance(reason, TimeoutError):
+            what = f"did not answer within {self.timeout:g} seconds (the timeout_seconds setting)"
+        elif isinstance(reason, (OSError, http.client.IncompleteRead)):
+            what = "closed the connection before its answer was complete"
+        else:
+            what = "sent an answer that is not valid HTTP"
+        return HomebridgeError(f"Homebridge at {self.base_url} {what}.", unclear=True)
+
     def request(self, method: str, path: str, body: Any = None, expect: Optional[type] = None) -> Any:
-        """Authenticated request. A GET logs in again once if the token was rejected."""
+        """Authenticated request. A GET logs in again once if the token was rejected. Anything
+        else raises UnconfirmedWrite when it was sent and the outcome is not clear."""
         token = self._get_token()
         try:
             return self._raw(method, path, body, token=token, expect=expect)
         except HomebridgeError as exc:
+            if method != "GET" and exc.unclear:
+                raise UnconfirmedWrite(f"{str(exc).rstrip('.')}. {MAY_HAVE_CHANGED}") from None
             if exc.status != 401:
                 raise
             if method != "GET":
@@ -249,17 +295,12 @@ class HomebridgeClient:
 
     def set_characteristic(self, unique_id: str, characteristic: str, value: Any) -> dict:
         """The updated service, as setAccessoryCharacteristic returns it. Raises
-        UnconfirmedWrite when Homebridge took the write (2xx) but answered with something else."""
-        try:
-            data = self.request(
-                "PUT",
-                "/api/accessories/" + urllib.parse.quote(unique_id, safe=""),
-                {"characteristicType": characteristic, "value": value},
-            )
-        except HomebridgeError as exc:
-            if not 200 <= exc.status < 300:
-                raise
-            data = None
+        UnconfirmedWrite when the write may have been carried out but the answer is not that."""
+        data = self.request(
+            "PUT",
+            "/api/accessories/" + urllib.parse.quote(unique_id, safe=""),
+            {"characteristicType": characteristic, "value": value},
+        )
         if (
             not isinstance(data, dict)
             or data.get("uniqueId") != unique_id
@@ -373,30 +414,38 @@ def _read(fp: Any, status: int) -> bytes:
             f"Homebridge sent an answer larger than {MAX_RESPONSE_BYTES:,} bytes, so the plugin "
             "did not read it.",
             status=status,
+            unclear=True,
         )
+    if getattr(fp, "length", None):  # http.client returns a body that ends early as it is
+        raise http.client.IncompleteRead(raw)
     return raw
 
 
-def _error_message(exc: urllib.error.HTTPError) -> str:
+def _error_message(exc: urllib.error.HTTPError) -> tuple[str, bool]:
+    """What to say about an HTTP error, and whether the request may have been carried out."""
     if 300 <= exc.code < 400:
         return (
             f"Homebridge answered with a redirect (HTTP {exc.code}). The plugin does not follow "
             "redirects, so the login token never goes to another address. Set the Homebridge "
             f"UI's own address, with http or https: {set_hint('url')} <url>"
-        )
+        ), False
     detail = ""
+    unclear = exc.code >= 500
     try:
         payload = json.loads(_read(exc, exc.code).decode("utf-8"))
         msg = payload.get("message")
         detail = "; ".join(msg) if isinstance(msg, list) else str(msg or "")
+        unclear = unclear or (exc.code == 400 and detail.startswith(_BRIDGE_UNCLEAR))
     except HomebridgeError as too_big:
         detail = str(too_big)
+    except (OSError, http.client.HTTPException):  # cut off, so which 400 it was is not known
+        unclear = unclear or exc.code == 400
     except Exception:
         pass
     if exc.code == 401:
-        return "Homebridge rejected the login (check HOMEBRIDGE_USERNAME / HOMEBRIDGE_PASSWORD, and that the user has no 2FA)."
+        return "Homebridge rejected the login (check HOMEBRIDGE_USERNAME / HOMEBRIDGE_PASSWORD, and that the user has no 2FA).", False
     if exc.code == 403:
-        return "Homebridge refused the request (403). The Homebridge user lacks access."
+        return "Homebridge refused the request (403). The Homebridge user lacks access.", False
     if exc.code == 429 and detail:
-        return f"Homebridge: {detail}"
-    return f"Homebridge answered HTTP {exc.code}" + (f": {detail}" if detail else ".")
+        return f"Homebridge: {detail}", False
+    return f"Homebridge answered HTTP {exc.code}" + (f": {detail}" if detail else "."), unclear

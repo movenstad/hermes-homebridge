@@ -16,6 +16,7 @@ import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 USERNAME = "hermes"
 PASSWORD = "test-password"
@@ -24,6 +25,21 @@ OTP_USERNAME = "with-2fa"  # a user with two-factor authentication on
 # Self-signed test certificate for "localhost" only, like the UI's own (ssl.selfSigned)
 TLS_DIR = Path(__file__).parent / "tls"
 TLS_CERT = TLS_DIR / "cert.pem"
+
+HANG_UP = object()  # an entry in ``answers``: close the connection without reading the body
+
+
+def _bad_request(message):
+    return 400, {"message": message, "error": "Bad Request", "statusCode": 400}
+
+
+# What the UI answers when it cannot write to a bridge. hap-client words it (setCharacteristic() in
+# src/index.ts of 5.3.0, requestFailure() in 5.6.0), and setAccessoryCharacteristic() in the UI's
+# accessories.service.ts turns it into a BadRequestException.
+BRIDGE_TIMED_OUT = _bad_request("Failed to control accessory: The operation was aborted due to timeout")
+REFUSED_PIN = _bad_request(
+    "Failed to control accessory. Make sure the Homebridge pin for 127.0.0.1:51826 is set to 031-45-154."
+)
 
 
 def _js_string(v) -> str:
@@ -204,11 +220,13 @@ class FakeHomebridge:
         self.requests: list[tuple[str, str]] = []
         # Called with the service after each accepted PUT, before the answer is built: a
         # stand-in for what the device plugin does meanwhile (for example set StatusFault).
-        # When it returns (status, payload), that is sent instead of the updated service.
+        # When it returns an answer (see ``answers``), that is sent instead of the updated service.
         self.after_put = None
         # Canned answers by (method, path): (status, payload, headers). A bytes payload is sent
-        # as it is. Stands in for what a proxy or a broken server might answer instead.
-        self.answers: dict[tuple[str, str], tuple] = {}
+        # as it is. Stands in for what a proxy or a broken server might answer instead. Bytes in
+        # place of the tuple go on the wire without a status line or headers, so b"" drops the
+        # connection. A callable is called for the answer, which it may delay.
+        self.answers: dict[tuple[str, str], Any] = {}
         self._n = 0
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         if tls:
@@ -273,13 +291,21 @@ class FakeHomebridge:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _reply(self, answer):
+                if callable(answer):
+                    answer = answer()
+                if isinstance(answer, bytes):
+                    self.wfile.write(answer)
+                else:
+                    self._send(*answer)
+
             def _canned(self, method):
                 fake.requests.append((method, self.path))
                 answer = fake.answers.get((method, self.path))
-                if answer:
+                if answer is not None and answer is not HANG_UP:
                     self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                    self._send(*answer)
-                return bool(answer)
+                    self._reply(answer)
+                return answer is not None
 
             def _body(self):
                 n = int(self.headers.get("Content-Length") or 0)
@@ -371,6 +397,6 @@ class FakeHomebridge:
                 c["value"] = v
                 s["values"][c["type"]] = v
                 answer = fake.after_put(s) if fake.after_put else None
-                self._send(*(answer or (200, copy.deepcopy(s))))
+                self._reply((200, copy.deepcopy(s)) if answer is None else answer)
 
         return Handler

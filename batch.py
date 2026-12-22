@@ -3,7 +3,7 @@
 Every change names its accessory; a batch never picks accessories by room or query, so what
 gets switched is exactly what the agent listed. All names are resolved before anything is
 written. Then each change goes through ``write()`` in the order given, with its own outcome:
-one failure or guard refusal does not stop the rest.
+one failure, guard refusal or unexpected error does not stop the rest.
 
 Writes are not run in parallel. Each PUT makes the Homebridge UI reload every service from
 every bridge before it sets the value (``setAccessoryCharacteristic`` in homebridge-config-ui-x
@@ -20,7 +20,7 @@ from typing import Any
 from .accessory import Accessory
 from .client import clock
 from .home import Home, ToolError
-from .write import READ_BACK_NOTE, describe, write_and_read_back
+from .write import READ_BACK_NOTE, describe, unexpected, write_and_read_back
 
 MAX_CHANGES = 20
 TIME_BUDGET_SECONDS = 300.0
@@ -101,38 +101,43 @@ def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
         acc = latest.get(acc.id, acc)
         if not stopped and _now() - start >= TIME_BUDGET_SECONDS:
             stopped = True
-        if stopped:
-            results.append(_result(acc, characteristic, value, "not_started"))
-            continue
-        if acc.fault and not acc.read_only:  # read-only is the lasting reason: write() says so
-            results.append(_result(acc, characteristic, value, "skipped_fault"))
-            fault_notes[acc.fault_note] = None
-            continue
-        out, updated = write_and_read_back(
-            home.client, acc, characteristic, value, allow_unsecure=allow_unsecure
-        )
-        latest[acc.id] = updated
-        if out.get("blocked"):
-            result = _result(acc, characteristic, value, "blocked")
-            result.update(error=out["error"], blocked=True)
-            if out.get("read_only"):
-                result["read_only"] = True
-        elif out.get("unconfirmed"):
-            result = _result(acc, characteristic, value, "unconfirmed")
-            result["note"] = out["note"]
-        elif "error" in out:
-            result = _result(acc, characteristic, value, "failed")
-            result["error"] = out["error"]
-            if "writable" in out:
-                result["writable"] = out["writable"]
-        else:
-            result = _result(acc, characteristic, value, "done")
-            result["now"] = out["now"]
-            if out.get("fault"):
-                result.update(status="failed", error=READ_BACK_FAULT, fault=True)
-                fault_notes[updated.fault_note] = None
-            elif result["now"] is not None and result["now"] != result["requested"]:
-                result["differs"] = True
+        try:
+            if stopped:
+                results.append(_result(acc, characteristic, value, "not_started"))
+                continue
+            if acc.fault and not acc.read_only:  # read-only is the lasting reason: write() says so
+                results.append(_result(acc, characteristic, value, "skipped_fault"))
+                fault_notes[acc.fault_note] = None
+                continue
+            out, updated = write_and_read_back(
+                home.client, acc, characteristic, value, allow_unsecure=allow_unsecure
+            )
+            latest[acc.id] = updated
+            if out.get("blocked"):
+                result = _result(acc, characteristic, value, "blocked")
+                result.update(error=out["error"], blocked=True)
+                if out.get("read_only"):
+                    result["read_only"] = True
+            elif out.get("unconfirmed"):
+                result = _result(acc, characteristic, value, "unconfirmed")
+                result["note"] = out["note"]
+            elif "error" in out:
+                result = _result(acc, characteristic, value, "failed")
+                result["error"] = out["error"]
+                if "writable" in out:
+                    result["writable"] = out["writable"]
+            else:
+                result = _result(acc, characteristic, value, "done")
+                result["now"] = out["now"]
+                if out.get("fault"):
+                    result.update(status="failed", error=READ_BACK_FAULT, fault=True)
+                    fault_notes[updated.fault_note] = None
+                elif result["now"] is not None and result["now"] != result["requested"]:
+                    result["differs"] = True
+        except Exception:
+            out = unexpected(acc, characteristic, value)
+            del out["unconfirmed"]
+            result = {**out, "status": "unconfirmed", "now": None}
         results.append(result)
 
     counts = {s: sum(1 for r in results if r["status"] == s) for s in STATUSES}
