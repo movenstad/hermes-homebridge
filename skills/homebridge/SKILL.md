@@ -29,6 +29,7 @@ The `homebridge` toolset talks to the user's Homebridge UI API.
 3. Report the `now` value from the result, not the requested one. `differs: true` means `now` is
    not what you asked for. Do not report the change as done. The accessory may be slow or may have
    refused the value: read it again with `hb_get_accessory`, or say that it did not take.
+   A level one off, such as 29 for 30, is usually the device rounding. Then just report `now`.
    `now` and `hb_get_accessory` show Homebridge's view of the device. Many device plugins
    (Wiz, Tuya and other cloud or polling ones) only update that view on their own schedule,
    so a match is not proof the device changed. Say "Homebridge reports" rather than claiming
