@@ -8,8 +8,8 @@ one failure, guard refusal or unexpected error does not stop the rest.
 Writes are not run in parallel. Each PUT makes the Homebridge UI reload every service from
 every bridge before it sets the value (``setAccessoryCharacteristic`` in homebridge-config-ui-x
 ``accessories.service.ts``), which is slow on small hosts. Hermes ends a tool call after 420
-seconds by default and a plugin cannot raise that, so no new write starts after
-``TIME_BUDGET_SECONDS``; the rest come back as ``not_started``.
+seconds by default and a plugin cannot raise that, so no new write starts once the call has run for
+``TIME_BUDGET_SECONDS``, reads included; the rest come back as ``not_started``.
 """
 
 from __future__ import annotations
@@ -92,11 +92,11 @@ def _result(acc: Accessory, characteristic: str, value: Any, status: str) -> dic
 def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
     """Resolve every change, then write them in order. Returns the tool's answer: a ``summary``
     of counts per status, and one result per change in the order given."""
+    start, stopped = _now(), False  # reading the accessory list counts toward the time limit too
     resolved = _resolve(home, _parse(changes))
     latest: dict[str, Accessory] = {}  # the newest read-back of each accessory written to
     results: list[dict] = []
     fault_notes: dict[str, None] = {}  # one of each, in order
-    start, stopped = _now(), False
     for acc, characteristic, value in resolved:
         acc = latest.get(acc.id, acc)
         if not stopped and _now() - start >= TIME_BUDGET_SECONDS:

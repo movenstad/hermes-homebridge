@@ -41,8 +41,11 @@ def _bad_request(message):
 # accessories.service.ts turns it into a BadRequestException.
 BRIDGE_TIMED_OUT = _bad_request("Failed to control accessory: The operation was aborted due to timeout")
 REFUSED_PIN = _bad_request(
-    "Failed to control accessory. Make sure the Homebridge pin for 127.0.0.1:51826 is set to 031-45-154."
+    "Failed to control accessory. Make sure the Homebridge pin for 127.0.0.1:51826 is set to 123-45-678."
 )
+# loadAccessories() in the UI's accessories.service.ts, 5.29.0 to 5.31.0: the accessory list, reads and
+# writes of one accessory all go through it.
+INSECURE_MODE_OFF = _bad_request("Homebridge must be running in insecure mode to access accessories.")
 
 
 def _js_string(v) -> str:
@@ -239,6 +242,7 @@ class FakeHomebridge:
         # uiAccessoriesLayout.json: one room layout per UI username
         self.layouts: dict[str, list] = {}
         self.layout_broken = False  # answer 404, like a UI without the layout route
+        self.insecure = True  # Homebridge's insecure mode, "Enable UI Accessory Control" in the UI
         self.tokens: dict[str, str] = {}
         self.logins = 0
         self.requests: list[tuple[str, str]] = []
@@ -392,6 +396,8 @@ class FakeHomebridge:
             def do_GET(self):
                 if self._canned("GET") or not self._authed():
                     return
+                if self.path != "/api/accessories/layout" and not fake.insecure:
+                    return self._send(*INSECURE_MODE_OFF)
                 if self.path == "/api/accessories":
                     return self._send(200, fake.services)
                 if self.path == "/api/accessories/layout" and not fake.layout_broken:
@@ -410,6 +416,8 @@ class FakeHomebridge:
             def do_PUT(self):
                 if self._canned("PUT") or not self._authed():
                     return
+                if not fake.insecure:
+                    return self._send(*INSECURE_MODE_OFF)
                 s = fake.find(self.path.rsplit("/", 1)[1])
                 if not s:
                     return self._send(400, {"message": "Service not found.", "statusCode": 400})

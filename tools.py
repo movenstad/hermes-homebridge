@@ -15,16 +15,13 @@ from typing import Any, Callable
 from .accessory_filter import ALLOW, DENY, NO_ROOMS, AccessoryFilter
 from .batch import write_batch
 from .client import HomebridgeError, connect
-from .home import Home, ToolError
-from .settings import CONFIG_PATH, Settings, SettingsError, is_configured
+from .home import Home, NothingReturned, ToolError
+from .settings import CONFIG_PATH, ENV_HINT, Settings, SettingsError, is_configured
 from .write import write
 
 logger = logging.getLogger(__name__)
 
-EMPTY_NOTE = (
-    "Homebridge returned no accessories. Accessory control needs Homebridge in insecure mode "
-    "(Homebridge UI > Settings)."
-)
+NO_ACCESSORIES_NOTE = "Homebridge has no accessories to show."
 
 FILTERED_NOTE = (
     "The accessory filter hides all {count} accessories, so there is nothing to show. This is "
@@ -70,14 +67,15 @@ def make_handlers(settings: Settings) -> dict[str, Callable[..., str]]:
     def list_accessories(args: dict) -> dict:
         h = _home(settings)
         query, room = _arg(args, "query"), _arg(args, "room")
-        rows = [a.row() for a in h.select(room=room, query=query)]
-        if not rows and not query and not room and not h.hidden:
-            return {"count": 0, "accessories": [], "note": EMPTY_NOTE}
+        try:
+            rows = [a.row() for a in h.select(room=room, query=query)]
+        except NothingReturned as exc:
+            return {"count": 0, "accessories": [], "note": str(exc)}
         out: dict[str, Any] = {"count": len(rows), "accessories": rows}
         if h.hidden:
             out["hidden_by_filter"] = len(h.hidden)
-            if not h.accessories:
-                out["note"] = _all_hidden_note(h)
+        if not h.accessories:
+            out["note"] = _all_hidden_note(h) if h.hidden else NO_ACCESSORIES_NOTE
         if h.rooms():
             out["rooms"] = h.rooms()
         return out
@@ -129,9 +127,9 @@ def slash_command(settings: Settings, raw_args: str) -> str:
     try:
         if not is_configured(settings):  # raises when Hermes cannot read the secrets
             return (
-                "Homebridge is not configured. Add HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD "
-                "to ~/.hermes/.env (or, for a UI without authentication, only set "
-                f"{CONFIG_PATH}.url), then try again."
+                "Homebridge is not configured. Set HOMEBRIDGE_USERNAME and HOMEBRIDGE_PASSWORD "
+                f"{ENV_HINT} For a UI without authentication, only set {CONFIG_PATH}.url. "
+                "Then try again."
             )
         return _listing(settings, query)
     except (HomebridgeError, SettingsError, ToolError) as exc:
@@ -148,7 +146,7 @@ def _listing(settings: Settings, query: str) -> str:
     if not found:
         if query:
             return f"No accessories match '{query}'."
-        return _all_hidden_note(h) if h.hidden else "Homebridge returned no accessories."
+        return _all_hidden_note(h) if h.hidden else NO_ACCESSORIES_NOTE
     lines = []
     current_room = None
     for a in found:

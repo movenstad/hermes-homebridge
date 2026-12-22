@@ -42,6 +42,10 @@ The `homebridge` toolset talks to the user's Homebridge UI API.
    window, valve or button command without that check.
    An `error` means the change was refused or never sent, so nothing changed.
 
+When the Homebridge UI returned no accessories at all, every tool says so (`note` in the listing,
+`error` in the others). The name was not the problem, so do not try others, and do not change
+settings. Tell the user that Homebridge may be stopped or restarting, and try again later.
+
 ### Several changes: `hb_set_many`
 
 `hb_set_many` takes a list of `changes`, each `{accessory, characteristic, value}`, and runs

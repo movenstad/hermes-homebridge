@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from typing import Any, Optional
 
@@ -17,6 +18,13 @@ CONFIG_PATH = "plugins.entries.hermes-homebridge.settings"
 def set_hint(key: str) -> str:
     """The command a user runs to change one setting, for error messages."""
     return f"hermes config set {CONFIG_PATH}.{key}"
+
+
+# Where the login goes, for error messages. Names no path: it differs per profile and Hermes home.
+ENV_HINT = (
+    "in the .env file of the Hermes profile in use. `hermes config env-path` prints its path "
+    "(`hermes -p <profile> config env-path` for a named profile)."
+)
 
 
 # The string forms a true/false setting accepts. ``hermes config set`` already turns true/yes/on
@@ -134,10 +142,21 @@ class Settings:
 
     @property
     def timeout(self) -> float:
+        """Seconds, kept between 3 and 100. A batch starts no new write after 300 seconds
+        (batch.py) and Hermes ends a tool call after 420, so the last write has to fit between."""
+        value = self._config("timeout_seconds", 25)
+        if isinstance(value, str) and not value.strip():
+            value = 25  # cleared, the same as not set
         try:
-            return max(3.0, float(self._config("timeout_seconds", 25)))
-        except (TypeError, ValueError):
-            return 25.0
+            seconds = math.nan if isinstance(value, bool) else float(value)
+        except (TypeError, ValueError, OverflowError):
+            seconds = math.nan
+        if not math.isfinite(seconds):
+            raise SettingsError(
+                f"{CONFIG_PATH}.timeout_seconds is {value!r}, which is not a number of seconds. "
+                f"Nothing is done until it is fixed: {set_hint('timeout_seconds')} 25"
+            )
+        return min(100.0, max(3.0, seconds))
 
 
 def is_configured(settings: Optional[Settings] = None) -> bool:
