@@ -35,10 +35,10 @@ The tools are in the `homebridge` toolset. They show up once the plugin has a lo
 
 ## Requirements
 
-- Homebridge with the Homebridge UI. Tested against Homebridge 2.4.0 and UI 5.29.0.
+- Homebridge with the Homebridge UI. Tested against Homebridge 2.4.0 and 2.6.0, UI 5.29.0 and UI 5.31.0.
 - Homebridge in insecure mode, which accessory control in the UI needs anyway. It is the default for `hb-service` installs. Check under Homebridge UI > Settings.
-- A Homebridge UI user for Hermes, unless the UI runs without authentication (`auth` set to `none`). A non-admin user is enough, since the accessory API needs no admin rights. The plugin cannot enter 2FA codes, so the user must not have 2FA.
-- Hermes Agent 1.0.8 or newer.
+- A Homebridge UI user for Hermes, unless the UI runs without authentication (`auth` set to `none`). A non-admin user is enough, since the accessory API needs no admin rights. The plugin cannot enter 2FA codes, so the user can't have 2FA set up.
+- Hermes Agent 1.0.8 or newer (will work on older versions, but not spent a lot of time testing them).
 - A network path from the Hermes host to the Homebridge UI, usually port 8581.
 
 ## Install and set up
@@ -57,7 +57,7 @@ The tools are in the `homebridge` toolset. They show up once the plugin has a lo
    hermes config set plugins.entries.hermes-homebridge.settings.url http://192.168.1.50:8581
    ```
 
-4. Restart the gateway, so it loads the plugin:
+4. Restart the gateway to load the plugin:
 
    ```bash
    hermes gateway restart
@@ -101,7 +101,7 @@ hermes config set plugins.entries.hermes-homebridge.settings.verify_ssl false
 | `HOMEBRIDGE_PASSWORD` | That user's password. |
 | `HOMEBRIDGE_URL` | Homebridge UI address, used when the `url` setting is empty. |
 
-`allow_unsecure_actions` and `verify_ssl` take `true` or `false` (`yes`/`no` and `on`/`off` work too). Any other value, or a setting Hermes cannot read, stops the call with an error instead of falling back to a default, so a typo never turns on unlocking or turns off certificate checks. The same goes for the three lists, see Limiting what Hermes can see and change. Settings apply on the next tool call, without a restart.
+`allow_unsecure_actions` and `verify_ssl` take `true` or `false` (`yes`/`no` and `on`/`off` work as well). Any other value, or a setting Hermes cannot read, stops the call with an error instead of falling back to a default, so a typo never turns on unlocking or turns off certificate checks. The same goes for the three lists, see Limiting what Hermes can see and change. Settings apply on the next tool call, without a restart.
 
 ## How it sees your home
 
