@@ -237,7 +237,7 @@ The plugin also guards the connection on its own:
 
 ## Limits
 
-- When Homebridge is stopped, restarting or unreachable from the UI, the UI answers with an empty accessory list and no reason. Every tool and `/homebridge` then say so, and nothing is written. Check in the UI that Homebridge is running, and try again later. The UI's log may show why, but by default it leaves out most connection problems.
+- When Homebridge is stopped, restarting or unreachable from the UI, the UI answers with an empty accessory list and no reason. Every tool and `/homebridge` then say so, and nothing is written. Check in the UI that Homebridge is running, and open its Accessories page. After six failed reads in a row the UI forgets the bridge, and opening that page makes it search again. Restarting Homebridge from the UI does too. Then try again. The UI's log may show why, but by default it leaves out most connection problems.
 - HAP accessories only. Matter-only accessories are not in the REST API's control path.
 - No push events yet. Hermes reads state when asked, or on a cron schedule.
 - HomeKit's "No Response" only shows when one accessory is read or written, and only with Homebridge UI 5.30.0 or newer. `hb_get_accessory`, `hb_set` and `hb_set_many` then name the characteristics that did not answer in `not_responding`. The values shown for them are not current: they are old, or a HomeKit default such as 0 or `false`. The UI's accessory list does not say what did not answer, so `hb_list_accessories` and `/homebridge` can show such a value without a warning. Read the one accessory when it matters.

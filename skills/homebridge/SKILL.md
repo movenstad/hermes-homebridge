@@ -44,7 +44,10 @@ The `homebridge` toolset talks to the user's Homebridge UI API.
 
 When the Homebridge UI returned no accessories at all, every tool says so (`note` in the listing,
 `error` in the others). The name was not the problem, so do not try others, and do not change
-settings. Tell the user that Homebridge may be stopped or restarting, and try again later.
+settings. Do not retry in a loop either. After six failed reads in a row the UI forgets the bridge,
+and the list then stays empty even when Homebridge is running again. Tell the user that Homebridge
+may be stopped or restarting, and that opening the Accessories page in the Homebridge UI makes it
+search again. Try again when the user says it is running.
 
 ### Several changes: `hb_set_many`
 

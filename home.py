@@ -24,10 +24,12 @@ _UNIQUE_ID = re.compile(r"^[0-9a-f]{64}$")
 
 # loadAccessories() in the UI's accessories.service.ts answers [] when it could not load anything.
 # hap-client logs most of the reasons at debug level only, so the log is no more than a maybe.
+# After six failed reads in a row it also forgets the bridge (getAccessories()). It does not search
+# again by itself, but it does when the UI's Accessories page is opened (refreshInstances()).
 NOTHING_RETURNED = (
     "The Homebridge UI returned no accessories at all. Homebridge may be stopped, restarting or "
-    "unreachable from the UI. Check in the Homebridge UI that Homebridge is running, and try "
-    "again later. Its log may show why."
+    "unreachable from the UI. Check in the Homebridge UI that Homebridge is running, and open its "
+    "Accessories page, which makes the UI search for it again. Then try again. Its log may show why."
 )
 
 

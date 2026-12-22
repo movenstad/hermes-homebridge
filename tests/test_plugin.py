@@ -2579,7 +2579,7 @@ def test_empty_list_gives_the_same_message_everywhere(server, config):
             texts.append(out["error"])
     texts += [ctx.commands["homebridge"](q).removeprefix("Homebridge: ") for q in ("", "lamp")]
     assert len(set(texts)) == 1
-    assert "returned no accessories" in texts[0] and "try again later" in texts[0]
+    assert "returned no accessories" in texts[0] and "open its Accessories page" in texts[0]
     assert "insecure" not in texts[0]
     assert puts(fake) == []
 
