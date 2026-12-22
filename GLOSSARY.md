@@ -41,8 +41,9 @@ format and limits first. A value that does not fit is never sent.
 
 **Unconfirmed**: a write that may have reached Homebridge without a clear answer coming back: a
 timeout, a dropped connection, a broken answer, an HTTP 5xx, a bridge that did not answer the
-Homebridge UI, or a 2xx without the updated accessory. The plugin cannot say whether the device
-changed. Not a success and not a failure. Never sent again on its own.
+Homebridge UI, a 2xx without the updated accessory, or an unexpected error in the plugin. The
+plugin cannot say whether the device changed. Not a success and not a failure. Never sent again
+on its own.
 
 **Failed**: a change that was refused or never sent. In a batch also a write after which the
 device reports a fault.

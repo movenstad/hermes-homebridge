@@ -31,8 +31,8 @@ The `homebridge` toolset talks to the user's Homebridge UI API.
    (Wiz, Tuya and other cloud or polling ones) only update that view on their own schedule,
    so a match is not proof the device changed. Say "Homebridge reports" rather than claiming
    the light is physically off, and suggest a look when it matters.
-4. `unconfirmed: true` (no `success`) means the write was sent but no clear answer came back,
-   for example a timeout or a dropped connection. The accessory may have changed. `note` says
+4. `unconfirmed: true` (no `success`) means the write may have been sent but no clear answer came
+   back, for example a timeout or a dropped connection. The accessory may have changed. `note` says
    what happened. Tell the user the result is not confirmed, read the accessory with
    `hb_get_accessory`, and only send the write again if the value still needs changing. Never
    resend a lock, garage door, valve or button command without that check.
@@ -55,7 +55,7 @@ something else entirely. When you cannot tell whether an accessory is a light, a
   (pick candidates by id) and send the whole list again.
 - Otherwise each change gets a `status`: `done`, `failed` (with `error`: refused or never sent,
   or with `fault: true` when it was sent and the device then reports a fault), `unconfirmed`
-  (sent, but no clear answer came back, so handle it as above), `blocked` (the
+  (maybe sent, but no clear answer came back, so handle it as above), `blocked` (the
   unlock/open/disarm guard, or `read_only: true`, see Rules), `skipped_fault` (the device
   reports a fault, so nothing was sent) or `not_started` (the call ran out of time; send just
   those again). `summary` counts them. One change without a clear answer does not stop the rest.

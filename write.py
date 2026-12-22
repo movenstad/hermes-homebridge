@@ -120,6 +120,8 @@ def checked(value: Any, char: dict) -> Any:
         # (validateClientSuppliedValue), it only rounds plugin-side values onto this grid,
         # counted from minValue (validateUserInput).
         steps = (value - (lo or 0)) / step
+        if not math.isfinite(steps):  # round() raises on infinity
+            raise ValueError("must be a smaller number")
         if abs(steps - round(steps)) > 1e-6:
             raise ValueError(f"must be in steps of {step} from {lo or 0}")
     return value
@@ -214,7 +216,8 @@ def write_and_read_back(
     allow_unsecure: bool,
 ) -> tuple[dict, Accessory]:
     """``write()``, plus the accessory as the read-back shows it (``acc`` itself when there was
-    no read-back), so a batch can start the next change to it from there."""
+    no read-back), so a batch can start the next change to it from there. Unexpected errors come
+    through: the caller turns them into a result with ``unexpected()``."""
     # Read-only (the accessory filter's verdict, set by Home) comes first: before matching
     # names and before the guard, so the answer never suggests allow_unsecure_actions.
     if acc.read_only:

@@ -131,7 +131,7 @@ An input is only folded while its Television is listed, in any room. If the acce
 `hb_set_many` takes a list of changes, each an accessory, a characteristic and a value. For "turn off the study lights" the agent lists the room, picks the lights and sends them in one call. The tool never picks accessories by room on its own, so an outlet or a fan in the same room is only switched when it is on the list.
 
 - Every name is checked first. If one matches nothing or several accessories, nothing is written.
-- Then the changes run one after another, in the order given. Each one gets its own result (`done`, `failed`, `unconfirmed`, `blocked`, `skipped_fault` or `not_started`), and one failure does not stop the rest. `failed` means refused or never sent, or that the device reports a fault after the write. `unconfirmed` means sent without a clear answer (see Limits).
+- Then the changes run one after another, in the order given. Each one gets its own result (`done`, `failed`, `unconfirmed`, `blocked`, `skipped_fault` or `not_started`), and one failure does not stop the rest. `failed` means refused or never sent, or that the device reports a fault after the write. `unconfirmed` means it may have been sent, but no clear answer came back (see Limits).
 - An accessory that reports a fault is skipped, since the write would likely not take effect.
 - At most 20 changes per call. Each write makes the Homebridge UI reload every accessory, so the tool starts no new write after 300 seconds and reports the rest as `not_started`. That keeps the call inside Hermes' default 420 second limit for a tool call.
 
@@ -223,7 +223,7 @@ The plugin also guards the connection on its own:
 - HAP-NodeJS starts `StatusActive` as false. A plugin that adds it and never sets it would show a working sensor as faulted. No such plugin is known.
 - Read-backs (`now` from `hb_set`, and `hb_get_accessory`) are Homebridge's view of the device. A device plugin that polls slowly (Wiz and other Wi-Fi bulbs, cloud plugins) can report the new value before the device has actually changed, or miss a change made elsewhere.
 - The login token lasts as long as the UI session timeout (8 hours by default). The plugin logs in again by itself. A read whose token is rejected is retried once after a new login. A write never is: it fails with a note that it was not sent (the UI refuses a bad token before it runs the write), and the next call logs in again.
-- If a write was sent but no clear answer came back, the result is `unconfirmed: true` instead of `success`. That covers a timeout, a dropped connection, a broken answer, an HTTP 5xx (also from a proxy) and a Homebridge UI that got no answer from the bridge. The device may or may not have changed. Read it before sending the write again. The plugin never sends it again on its own.
+- If a write may have been sent but no clear answer came back, the result is `unconfirmed: true` instead of `success`. That covers a timeout, a dropped connection, a broken answer, an HTTP 5xx (also from a proxy), a Homebridge UI that got no answer from the bridge and an unexpected error in the plugin. The device may or may not have changed. Read it before sending the write again. The plugin never sends it again on its own.
 - A bridge that refuses the connection from the Homebridge UI looks the same as one that answers too late, so that write is `unconfirmed` too, although it never arrived.
 
 ## Development

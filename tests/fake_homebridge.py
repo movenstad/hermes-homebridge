@@ -29,6 +29,19 @@ TLS_CERT = TLS_DIR / "cert.pem"
 HANG_UP = object()  # an entry in ``answers``: close the connection without reading the body
 
 
+def _bad_request(message):
+    return 400, {"message": message, "error": "Bad Request", "statusCode": 400}
+
+
+# What the UI answers when it cannot write to a bridge. hap-client words it (setCharacteristic() in
+# src/index.ts of 5.3.0, requestFailure() in 5.6.0), and setAccessoryCharacteristic() in the UI's
+# accessories.service.ts turns it into a BadRequestException.
+BRIDGE_TIMED_OUT = _bad_request("Failed to control accessory: The operation was aborted due to timeout")
+REFUSED_PIN = _bad_request(
+    "Failed to control accessory. Make sure the Homebridge pin for 127.0.0.1:51826 is set to 031-45-154."
+)
+
+
 def _js_string(v) -> str:
     """JavaScript's String(v) for what JSON.parse can give."""
     if isinstance(v, bool):
