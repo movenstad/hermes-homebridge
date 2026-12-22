@@ -1115,6 +1115,128 @@ def test_room_allow_list_without_rooms_explains_the_empty_list(hb):
     assert "accessory filter hides all 5" in ctx.commands["homebridge"]("")
 
 
+def errors_everywhere(ctx):
+    """The error each tool and /homebridge give for calls that work without a filter."""
+    outs = [
+        call(ctx, "hb_list_accessories"),
+        call(ctx, "hb_get_accessory", accessory="Living Room Lamp"),
+        call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True),
+        call(ctx, "hb_set_many", changes=[change("Living Room Lamp", "On", True)]),
+    ]
+    assert all(set(out) == {"error"} for out in outs), outs
+    return [out["error"] for out in outs] + [ctx.commands["homebridge"]("")]
+
+
+@pytest.mark.parametrize("key", ["accessory_denylist", "read_only_accessories"])
+@pytest.mark.parametrize("entries", [["room:Garage"], ["room:Study", "room:Stduy"], ["type:Lock*", "Room: Gar*"]])
+def test_entry_for_a_room_that_does_not_exist_stops_every_call(hb, key, entries):
+    fake, ctx = hb
+    set_rooms(fake)
+    ctx.config[key] = entries
+    for error in errors_everywhere(ctx):
+        assert f"'{entries[-1]}'" in error and "Default Room, Lounge, Study" in error
+        assert f"hermes config set plugins.entries.hermes-homebridge.settings.{key}" in error
+    assert puts(fake) == []
+
+
+@pytest.mark.parametrize("key", ["accessory_denylist", "read_only_accessories"])
+@pytest.mark.parametrize("layout", [
+    None,  # this UI user never saved one
+    [{"name": "Default Room", "isDefault": True, "services": [{"name": "Kitchen Lamp"}]}],
+    [{"name": "Default Room", "isDefault": True, "services": []}, {"name": "Study", "services": []}],
+])
+def test_room_entry_without_rooms_says_rooms_are_kept_per_ui_user(hb, key, layout):
+    fake, ctx = hb
+    if layout:
+        fake.layouts[USERNAME] = layout
+    ctx.config[key] = "room:Study"
+    for error in errors_everywhere(ctx):
+        assert "'room:Study'" in error and f"settings.{key}" in error
+        assert "No rooms are set up" in error and "kept per UI user" in error
+        assert "filter with query" not in error  # it would stop as well
+    assert puts(fake) == []
+
+
+@pytest.mark.parametrize("key", ["accessory_denylist", "read_only_accessories"])
+def test_room_entry_that_fits_a_room_is_accepted(hb, key):
+    fake, ctx = hb
+    set_rooms(fake)
+    fake.layouts[USERNAME].append({"name": "Attic", "services": []})
+    ctx.config[key] = ["room:Stu*", "room:attic"]  # Attic is empty
+    assert call(ctx, "hb_set", accessory="Living Room Lamp", characteristic="On", value=True)["success"]
+    assert "error" in call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=False)
+    assert len(puts(fake)) == 1
+    fake.services.clear()  # the rooms are still in the layout
+    assert "insecure mode" in call(ctx, "hb_list_accessories")["note"]
+
+
+def test_allow_list_with_an_unknown_room_explains_the_empty_list(hb):
+    fake, ctx = hb
+    set_rooms(fake)
+    ctx.config["accessory_allowlist"] = ["room:Garage"]
+    out = call(ctx, "hb_list_accessories")
+    assert out["count"] == 0 and "accessory filter hides all 5" in out["note"]
+
+
+@pytest.mark.parametrize("key", ["accessory_denylist", "accessory_allowlist", "read_only_accessories"])
+@pytest.mark.parametrize("entry", ["rooms:Study", "Romm : Study", "typ:Lock*", '"room:Study"', ":Study", "a:b:c"])
+def test_unknown_prefix_stops_every_call(hb, key, entry):
+    fake, ctx = hb
+    set_rooms(fake)
+    ctx.config[key] = ["type:Lock*", entry]
+    for error in errors_everywhere(ctx):
+        assert f"'{entry}'" in error and "room:" in error and "type:" in error
+        assert f"hermes config set plugins.entries.hermes-homebridge.settings.{key}" in error
+        assert entry.replace(":", "?") in error
+    assert puts(fake) == []
+    # what the error suggests for a name with a colon is accepted, also while nothing has that name
+    ctx.config[key] = ["type:Lock*", entry.replace(":", "?")]
+    assert "error" not in call(ctx, "hb_list_accessories")
+    # and so is the entry itself while Homebridge returns no accessories
+    ctx.config[key] = ["type:Lock*", entry]
+    fake.services.clear()
+    assert "insecure mode" in call(ctx, "hb_list_accessories")["note"]
+
+
+@pytest.mark.parametrize("entry", ["Lamp:Old", "lamp:*", "Reading:Lamp"])
+def test_a_name_with_a_colon_works_in_the_lists(hb, entry):
+    fake, ctx = hb
+    lamp = _svc(fake, "Kitchen Lamp")
+    lamp["serviceName"] = "Lamp:Old"
+    fake.layouts[USERNAME] = [{"name": "Default Room", "isDefault": True, "services": [
+        layout_entry(lamp, customName="Reading:Lamp"),
+    ]}]
+    ctx.config["accessory_denylist"] = [entry]
+    assert call(ctx, "hb_list_accessories")["hidden_by_filter"] == 1
+    assert "accessory filter" in call(ctx, "hb_get_accessory", accessory="Lamp:Old")["error"]
+    ctx.config.update(accessory_denylist=[], accessory_allowlist=[entry])
+    assert names(call(ctx, "hb_list_accessories")) == {"Lamp:Old"}
+    ctx.config.update(accessory_allowlist=[], read_only_accessories=[entry])
+    assert call(ctx, "hb_set", accessory="Lamp:Old", characteristic="On", value=False)["read_only"]
+    assert puts(fake) == []
+
+
+def test_two_words_before_a_colon_are_a_name(hb):
+    _, ctx = hb
+    ctx.config["accessory_denylist"] = ["Living Room: Lamp"]
+    assert call(ctx, "hb_list_accessories")["count"] == 5
+
+
+@pytest.mark.parametrize("entry", ["Lamp [old]", "lamp [*]", "room:Study [2]", "type:Light [x]"])
+def test_brackets_match_themselves(hb, entry):
+    fake, ctx = hb
+    old, other = _svc(fake, "Kitchen Lamp"), _svc(fake, "Living Room Lamp")
+    old["serviceName"], other["serviceName"] = "Lamp [old]", "Lamp o"
+    old["humanType"], other["humanType"] = "Light [x]", "Light x"
+    fake.layouts[USERNAME] = [
+        {"name": "Study [2]", "isDefault": True, "services": [layout_entry(old)]},
+        {"name": "Study 2", "services": [layout_entry(other)]},
+    ]
+    fake.services[:] = [old, other]
+    ctx.config["accessory_denylist"] = [entry]
+    assert names(call(ctx, "hb_list_accessories")) == {"Lamp o"}
+
+
 def test_hidden_tv_inputs_and_speaker_are_left_out(server):
     _, ctx = server(tv=True, config={"accessory_denylist": ["HDMI 3", "type:Television Speaker"]})
     out = call(ctx, "hb_get_accessory", accessory="Den TV")

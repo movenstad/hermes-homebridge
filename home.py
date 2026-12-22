@@ -13,19 +13,13 @@ import re
 from typing import Any, Optional
 
 from .accessory import Accessory
-from .accessory_filter import ALLOW, DENY, READ_ONLY, AccessoryFilter
+from .accessory_filter import ALLOW, DENY, NO_ROOMS, READ_ONLY, AccessoryFilter
 from .client import HomebridgeClient, HomebridgeError
 from .settings import CONFIG_PATH, set_hint
 
 logger = logging.getLogger(__name__)
 
 _UNIQUE_ID = re.compile(r"^[0-9a-f]{64}$")
-
-NO_ROOMS = (
-    "No rooms are set up for the Homebridge user Hermes logs in as. Rooms come from the "
-    "Homebridge UI Accessories page and are kept per UI user: log in to the UI as that user "
-    "and drag the accessories into rooms. Until then, filter with query instead."
-)
 
 
 def layout_needed(exc: Exception) -> str:
@@ -106,7 +100,8 @@ class Home:
         When a filter pattern can match on a room or a UI name, the layout is read first, so
         the filter sees what the tools will show. Without the layout such a pattern could let
         through an accessory it should hide or protect, so then the call fails instead. A
-        layout of the wrong JSON shape is a HomebridgeError too (``get_layout``).
+        layout of the wrong JSON shape is a HomebridgeError too (``get_layout``). An entry that
+        fits nothing in this home can stop the call as well (``AccessoryFilter.check``).
         """
         if self._all is None:
             accessories = Accessory.visible(self.client.list_services())
@@ -115,6 +110,7 @@ class Home:
                     self._rooms = apply_layout(self.client.get_layout(), accessories)
                 except HomebridgeError as exc:
                     raise ToolError({"error": layout_needed(exc)})
+                self.filter.check(accessories, self._rooms)
             self._all = accessories
         return self._all
 
@@ -245,7 +241,7 @@ class Home:
         room = (room or "").strip()
         if room:
             if not rooms:
-                raise ToolError({"error": NO_ROOMS})
+                raise ToolError({"error": f"{NO_ROOMS} Until then, filter with query instead."})
             if not any(r.lower() == room.lower() for r in rooms):
                 raise ToolError({"error": f"No room called '{room}'.", "rooms": rooms})
             found = [a for a in found if a.room.lower() == room.lower()]
