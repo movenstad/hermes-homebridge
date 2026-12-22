@@ -1,5 +1,5 @@
 name: hermes-homebridge
-version: 0.11.0
+version: 0.12.0
 manifest_version: 2
 api_version: 1
 description: "Control Homebridge (HomeKit) accessories from Hermes: list, read and set lights, switches, sensors, thermostats and more through the Homebridge UI API."
@@ -27,7 +27,7 @@ config_schema:
     type: bool
     default: false
     label: "Allow unlock, open and disarm"
-    description: "Lets the agent unlock locks, open garage doors and disarm security systems. Locking and closing always work."
+    description: "Lets the agent unlock locks, open garage doors, motorised doors and windows, and disarm security systems. Locking, closing and arming always work."
   verify_ssl:
     type: bool
     default: true

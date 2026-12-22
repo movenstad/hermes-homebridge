@@ -114,10 +114,11 @@ class Accessory:
         ]
 
     def refreshed(self, raw: Any) -> "Accessory":
-        """The same accessory with newer data from the API, keeping room, UI name and the
-        read-only verdict."""
+        """The same accessory with newer data from the API, keeping room, UI name, the read-only
+        verdict and the type, which the guard in write.py goes by."""
         if not isinstance(raw, dict):
             return self
+        raw = {**raw, "type": self.raw.get("type")}
         return Accessory(raw, self.room, self.ui_name, self.read_only_pattern, self.old_id_shared)
 
     # ---------------------------------------------------------------- identity

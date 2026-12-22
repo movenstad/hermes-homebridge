@@ -623,6 +623,81 @@ def test_guard_fails_closed_on_formats_it_does_not_check(hb, allow):
     assert out["success"] and out["requested"] == 1
 
 
+doors_and_windows = pytest.mark.parametrize("name", ["Garden Door", "Roof Window"])
+
+
+@doors_and_windows
+def test_opening_a_door_or_window_is_blocked(server, name):
+    fake, ctx = server(positions=True)
+    fake.set_value(name, "TargetPosition", 80)  # going from 80 to 50 is still open
+    for characteristic, value in (
+        ("TargetPosition", 100), ("TargetPosition", 50), ("TargetPosition", 10), ("TargetPosition", 1),
+        ("targetposition", 100), ("TARGETPOSITION", "100"), ("TargetPosition", " 1.0 "),
+    ):
+        out = call(ctx, "hb_set", accessory=name, characteristic=characteristic, value=value)
+        assert out.get("blocked") is True and "read_only" not in out, (characteristic, value)
+        assert "allow_unsecure_actions" in out["error"] and name in out["error"]
+    assert puts(fake) == []
+
+
+@doors_and_windows
+@pytest.mark.parametrize("value", [0, "0"])
+def test_closing_a_door_or_window_always_works(server, name, value):
+    fake, ctx = server(positions=True)
+    fake.set_value(name, "TargetPosition", 100)
+    out = call(ctx, "hb_set", accessory=name, characteristic="TargetPosition", value=value)
+    assert out["success"] and out["now"] == 0 and len(puts(fake)) == 1
+
+
+@doors_and_windows
+def test_opening_a_door_or_window_works_when_allowed(server, name):
+    fake, ctx = server({"allow_unsecure_actions": True}, positions=True)
+    out = call(ctx, "hb_set", accessory=name, characteristic="TargetPosition", value=100)
+    assert out["success"] and out["now"] == 100 and len(puts(fake)) == 1
+
+
+def test_set_many_blocks_a_window_and_moves_a_blind(server):
+    fake, ctx = server(positions=True)
+    out = call(ctx, "hb_set_many", changes=[
+        change("Roof Window", "TargetPosition", 10),
+        change("Study Blind", "TargetPosition", 100),
+    ])
+    assert [r["status"] for r in out["results"]] == ["blocked", "done"]
+    assert "allow_unsecure_actions" in out["results"][0]["error"] and out["results"][1]["now"] == 100
+    assert puts(fake) == [f"/api/accessories/{_svc(fake, 'Study Blind')['uniqueId']}"]
+
+
+def test_a_write_answer_without_a_type_does_not_open_the_door(server):
+    """The next change in a batch starts from the last answer, and the guard needs the type."""
+    fake, ctx = server(positions=True)
+    fake.after_put = lambda s: (200, {k: v for k, v in s.items() if k != "type"})
+    out = call(ctx, "hb_set_many", changes=[
+        change("Garden Door", "TargetPosition", 0),
+        change("Garden Door", "TargetPosition", 100),
+    ])
+    assert [r["status"] for r in out["results"]] == ["done", "blocked"] and len(puts(fake)) == 1
+
+
+@pytest.mark.parametrize("allow", [False, True])
+def test_door_guard_fails_closed_on_formats_it_does_not_check(server, allow):
+    fake, ctx = server({"allow_unsecure_actions": allow}, positions=True)
+    door = next(c for c in _svc(fake, "Garden Door")["serviceCharacteristics"] if c["type"] == "TargetPosition")
+    door["format"] = "data"
+    for value in ("0abc", 0.5, True):
+        out = call(ctx, "hb_set", accessory="Garden Door", characteristic="TargetPosition", value=value)
+        assert "whole number" in out["error"], value
+    assert puts(fake) == []
+
+
+def test_read_only_door_is_refused_without_naming_the_guard_setting(server):
+    fake, ctx = server({"read_only_accessories": ["type:Door"]}, positions=True)
+    for value in (100, 0):
+        out = call(ctx, "hb_set", accessory="Garden Door", characteristic="TargetPosition", value=value)
+        assert out["blocked"] is True and out["read_only"] is True
+        assert "allow_unsecure_actions" not in out["error"]
+    assert puts(fake) == []
+
+
 @pytest.mark.parametrize("accessory, characteristic, value, error", [
     ("Living Room Lamp", "Brightness", 40.5, "whole number"),
     ("Living Room Lamp", "Brightness", "40.5", "whole number"),

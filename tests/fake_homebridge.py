@@ -210,11 +210,32 @@ def tv_services():
     return tv
 
 
+def position_services():
+    """The three services with a TargetPosition (HAP-NodeJS ServiceDefinitions.ts), all closed."""
+    rw = ["pr", "pw", "ev"]
+    ro = ["pr", "ev"]
+    percent = {"unit": "percentage", "minValue": 0, "maxValue": 100, "minStep": 1}
+    return [
+        _service(aid, 10, typ, human, name, [
+            _char(aid, 11, "CurrentPosition", 0, "uint8", ro, **percent),
+            _char(aid, 12, "PositionState", 2, "uint8", ro, minValue=0, maxValue=2, validValues=[0, 1, 2]),
+            _char(aid, 13, "TargetPosition", 0, "uint8", rw, **percent),
+        ])
+        for aid, typ, human, name in (
+            (8, "Door", "Door", "Garden Door"),
+            (9, "Window", "Window", "Roof Window"),
+            (10, "WindowCovering", "Window Covering", "Study Blind"),
+        )
+    ]
+
+
 class FakeHomebridge:
-    def __init__(self, tls: bool = False, auth: str = "form", tv: bool = False):
+    def __init__(self, tls: bool = False, auth: str = "form", tv: bool = False, positions: bool = False):
         self.tls = tls
         self.auth = auth  # ui.auth: "form" or "none"
-        self.services = initial_services() + (tv_services() if tv else [])
+        self.services = (
+            initial_services() + (tv_services() if tv else []) + (position_services() if positions else [])
+        )
         # uiAccessoriesLayout.json: one room layout per UI username
         self.layouts: dict[str, list] = {}
         self.layout_broken = False  # answer 404, like a UI without the layout route

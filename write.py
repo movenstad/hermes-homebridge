@@ -33,6 +33,9 @@ _UNSECURE_WRITES: dict[str, set] = {
     "TargetDoorState": {0},
     "SecuritySystemTargetState": {3},
 }
+# TargetPosition is 0 (closed) to 100 (open). HAP-NodeJS ServiceDefinitions.ts has it on Door,
+# Window and WindowCovering. Anything but 0 opens the first two; blinds are not guarded.
+_OPENING_SERVICES = {"Door", "Window"}
 
 READ_BACK_NOTE = (
     "before/now are Homebridge's view of the device, as current as the device plugin's own "
@@ -95,7 +98,7 @@ def checked(value: Any, char: dict) -> Any:
     if fmt not in _INT_FORMATS and fmt != "float":
         # a guarded characteristic with a format HAP never gives it: only a plain whole number
         # goes through, even with unlocking allowed, since Homebridge might parse anything else
-        if char.get("type") in _UNSECURE_WRITES and (
+        if char.get("type") in {*_UNSECURE_WRITES, "TargetPosition"} and (
             isinstance(value, bool) or not isinstance(value, (int, float))
             or not math.isfinite(value) or value != int(value)
         ):
@@ -131,17 +134,19 @@ def checked(value: Any, char: dict) -> Any:
     return value
 
 
-def is_unsecure(characteristic: str, value: Any) -> bool:
+def is_unsecure(service_type: str, characteristic: str, value: Any) -> bool:
     """Whether the write unlocks, opens or disarms. Fails closed: a guarded characteristic with
-    a value that is not a whole number counts as unsecure."""
+    a value that is not a whole number counts as unsecure. Only the requested value counts, since
+    the current position may be old."""
+    opening = characteristic == "TargetPosition" and service_type in _OPENING_SERVICES
     blocked = _UNSECURE_WRITES.get(characteristic)
-    if not blocked:
+    if not blocked and not opening:
         return False
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     if isinstance(value, bool) or not isinstance(value, int):
         return True
-    return value in blocked
+    return value != 0 if opening else value in blocked
 
 
 def writable_name(acc: Accessory, characteristic: str) -> str:
@@ -247,7 +252,7 @@ def write_and_read_back(
             "error": f"Not sent: {name} on '{acc.name}' {exc}, not {value!r}.",
             "accessory": acc.name, "id": acc.id, "characteristic": name,
         }, acc
-    if is_unsecure(name, value) and not allow_unsecure:
+    if is_unsecure(acc.hap_type, name, value) and not allow_unsecure:
         return {
             "error": f"Refused: setting {name} to {value!r} would unlock, open or disarm "
                      f"'{acc.name}'. This plugin blocks that by default. The user can allow it "
