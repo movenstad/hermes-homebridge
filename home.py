@@ -157,7 +157,12 @@ class Home:
         return self._rooms
 
     def find(self, accessory: str) -> Accessory:
-        """One accessory by id or name. Raises ToolError when there is none, or several."""
+        """One accessory by id or name. Raises ToolError when there is none, or several.
+
+        A name is looked up in this order: exact among the visible, exact among the hidden
+        (refused), words among the visible, words among the hidden (refused). So the exact name of
+        a hidden accessory never picks another one. When the layout cannot be read, UI names are
+        unknown and a hidden accessory is not recognised by its UI name."""
         accessory = (accessory or "").strip()
         if not accessory:
             raise ToolError({"error": "No accessory given. Pass its id or name."})
@@ -181,8 +186,8 @@ class Home:
         def exact(among: list[Accessory]) -> list[Accessory]:
             return [a for a in among if wanted in (n.lower() for n in a.names())]
 
-        def exact_or_words(among: list[Accessory]) -> list[Accessory]:
-            return exact(among) or [a for a in among if a.matches(accessory)]
+        def by_words(among: list[Accessory]) -> list[Accessory]:
+            return [a for a in among if a.matches(accessory)]
 
         candidates = exact(self.accessories)
         if len(candidates) == 1:
@@ -190,11 +195,14 @@ class Home:
         # Only now is the layout worth a request: a UI name, "office lamp", or candidates that
         # show their room.
         self.rooms()
-        candidates = exact_or_words(self.accessories)
+        candidates = exact(self.accessories)
+        if not candidates:
+            self._refuse_hidden(accessory, exact(self.hidden))
+            candidates = by_words(self.accessories)
         if len(candidates) == 1:
             return candidates[0]
         if not candidates:
-            self._refuse_hidden(accessory, exact_or_words(self.hidden))
+            self._refuse_hidden(accessory, by_words(self.hidden))
             raise ToolError({
                 "error": f"No accessory matches '{accessory}'. Call hb_list_accessories to see the names."
             })

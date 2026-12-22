@@ -111,9 +111,9 @@ def _service(aid, iid, typ, human, name, chars):
     }
 
 
-def outlet(aid, iid, serial):
+def outlet(aid, iid, serial, name="Outlet 1"):
     """One outlet of a smart plug. Every plug of the model names its outlet the same."""
-    s = _service(aid, iid, "Outlet", "Outlet", "Outlet 1", [
+    s = _service(aid, iid, "Outlet", "Outlet", name, [
         _char(aid, iid + 1, "On", False, "bool", ["pr", "pw", "ev"]),
     ])
     s["accessoryInformation"]["Serial Number"] = serial

@@ -182,7 +182,8 @@ is not a failure.
   - Hidden: the error says the accessory "is excluded by the accessory filter". Hidden
     accessories never appear in listings, and `hidden_by_filter` counts them. Do not retry, and
     do not look for the accessory under another name or id. Tell the user it is excluded, by
-    which pattern, and quote the setting from the error.
+    which pattern, and quote the setting from the error. The exact name of a hidden accessory
+    is refused unless a visible one has the same name. It never picks one with a longer name.
   - Read-only: list rows have `read_only: true` and an empty `writable`. `hb_get_accessory`
     has `read_only: true` and `write: false` on every characteristic. Reading works, so answer
     "is the garage closed?" as usual. A write comes back `blocked: true` with `read_only: true`

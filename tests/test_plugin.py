@@ -989,6 +989,52 @@ def test_hidden_accessory_does_not_make_a_name_ambiguous(hb):
     assert out["success"] and out["accessory"] == "Living Room Lamp"
 
 
+@pytest.mark.parametrize("name, config", [
+    ("Kitchen Lamp", {"accessory_denylist": ["kitchen lamp"]}),
+    ("Kitchen Lamp", {"accessory_allowlist": ["type:Outlet"]}),
+    # type: patterns do not need the layout, so finding the name has to ask for it
+    ("Kitchen Lamp", {"accessory_denylist": ["type:Light*"]}),
+    ("Counter Light", {"accessory_denylist": ["type:Light*"]}),  # configured name
+    ("Worktop Light", {"accessory_denylist": ["type:Light*"]}),  # UI name
+])
+def test_exact_name_of_a_hidden_accessory_never_reaches_another(hb, name, config):
+    fake, ctx = hb
+    lamp = _svc(fake, "Kitchen Lamp")
+    lamp["values"]["ConfiguredName"] = "Counter Light"
+    fake.layouts[USERNAME] = [{"name": "Default Room", "isDefault": True, "services": [
+        layout_entry(lamp, customName="Worktop Light"),
+    ]}]
+    fan = f"{name} Fan"
+    fake.services.append(outlet(8, 10, "SN-8", fan))
+    ctx.config.update(config)
+    [setting] = config
+    for asked in (name, name.lower()):
+        for out in (call(ctx, "hb_get_accessory", accessory=asked),
+                    call(ctx, "hb_set", accessory=asked, characteristic="On", value=True)):
+            assert "accessory filter" in out["error"] and f"settings.{setting}" in out["error"]
+            assert "candidates" not in out
+    out = call(ctx, "hb_set_many", changes=[change(fan, "On", True), change(name, "On", True)])
+    [problem] = out["problems"]
+    assert problem["index"] == 1 and "accessory filter" in problem["error"]
+    assert puts(fake) == []
+    # the full name and a partial name still find the visible one
+    for asked in (fan, name.split()[0]):
+        assert call(ctx, "hb_set", accessory=asked, characteristic="On", value=True)["accessory"] == fan
+
+
+@pytest.mark.parametrize("name, ui_name", [("Kitchen Lamp", None), ("Outlet 1", "Kitchen Lamp")])
+def test_visible_accessory_wins_over_a_hidden_one_with_the_same_exact_name(hb, name, ui_name):
+    fake, ctx = hb
+    plug = outlet(8, 10, "SN-8", name)
+    fake.services.append(plug)
+    fake.layouts[USERNAME] = [{"name": "Default Room", "isDefault": True, "services": [
+        layout_entry(plug, customName=ui_name),
+    ]}]
+    ctx.config["accessory_denylist"] = ["type:Light*"]
+    out = call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=True)
+    assert out["success"] and out["id"] == plug["uniqueId"]
+
+
 def test_allow_list_limits_and_deny_wins(hb):
     _, ctx = hb
     ctx.config["accessory_allowlist"] = ["*lamp*", "type:Thermostat"]
