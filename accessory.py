@@ -133,7 +133,8 @@ class Accessory:
 
     @property
     def name(self) -> str:
-        return str(self.raw.get("serviceName") or "")
+        """Without spaces around it: Homebridge passes them on, and no filter pattern has them."""
+        return str(self.raw.get("serviceName") or "").strip()
 
     @property
     def hap_type(self) -> str:
@@ -261,7 +262,7 @@ class Accessory:
 
     def other_names(self) -> list[str]:
         """Names besides serviceName that the user may know the accessory by."""
-        seen = {self.name.strip().lower()}
+        seen = {self.name.lower()}
         out = []
         for name in (self.configured_name, self.ui_name.strip()):
             if name and name.lower() not in seen:

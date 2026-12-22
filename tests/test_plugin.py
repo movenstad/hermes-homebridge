@@ -1022,6 +1022,19 @@ def test_exact_name_of_a_hidden_accessory_never_reaches_another(hb, name, config
         assert call(ctx, "hb_set", accessory=asked, characteristic="On", value=True)["accessory"] == fan
 
 
+@pytest.mark.parametrize("configured", [None, "Kitchen Lamp"])
+@pytest.mark.parametrize("pattern", ["type:Light*", "kitchen lamp"])
+def test_spaces_around_a_name_do_not_get_past_the_filter(hb, pattern, configured):
+    fake, ctx = hb
+    lamp = _svc(fake, "Kitchen Lamp")
+    lamp["serviceName"] = " Kitchen Lamp "
+    lamp["values"]["ConfiguredName"] = configured
+    fake.services.append(outlet(8, 10, "SN-8", "Kitchen Lamp Fan"))
+    ctx.config["accessory_denylist"] = [pattern]
+    out = call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=True)
+    assert "accessory filter" in out["error"] and puts(fake) == []
+
+
 @pytest.mark.parametrize("name, ui_name", [("Kitchen Lamp", None), ("Outlet 1", "Kitchen Lamp")])
 def test_visible_accessory_wins_over_a_hidden_one_with_the_same_exact_name(hb, name, ui_name):
     fake, ctx = hb

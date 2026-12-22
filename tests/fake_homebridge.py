@@ -112,7 +112,7 @@ def _service(aid, iid, typ, human, name, chars):
 
 
 def outlet(aid, iid, serial, name="Outlet 1"):
-    """One outlet of a smart plug. Every plug of the model names its outlet the same."""
+    """One outlet of a smart plug. Without ``name``, every plug has the same one."""
     s = _service(aid, iid, "Outlet", "Outlet", name, [
         _char(aid, iid + 1, "On", False, "bool", ["pr", "pw", "ev"]),
     ])
