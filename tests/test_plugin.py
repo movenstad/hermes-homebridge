@@ -35,8 +35,8 @@ def _load_plugin():
 
 
 plugin = _load_plugin()
-Accessory = sys.modules["hermes_homebridge.accessory"].Accessory
-apply_layout = sys.modules["hermes_homebridge.home"].apply_layout
+Accessory = sys.modules["hermes_homebridge.homebridge.accessory"].Accessory
+apply_layout = sys.modules["hermes_homebridge.homebridge.home"].apply_layout
 
 
 class FakeCtx:
@@ -954,8 +954,8 @@ def test_set_many_flags_a_read_back_that_differs(server):
 
 def test_set_many_stops_starting_writes_near_the_time_limit(hb, monkeypatch):
     fake, ctx = hb
-    batch = sys.modules["hermes_homebridge.batch"]
-    assert batch._now is sys.modules["hermes_homebridge.client"].clock  # the token's clock
+    batch = sys.modules["hermes_homebridge.homebridge.batch"]
+    assert batch._now is sys.modules["hermes_homebridge.homebridge.client"].clock  # the token's clock
     ticks = iter([0, 0, batch.TIME_BUDGET_SECONDS + 1, batch.TIME_BUDGET_SECONDS + 2])
     monkeypatch.setattr(batch, "_now", lambda: next(ticks))
     out = call(ctx, "hb_set_many", changes=[
@@ -1627,7 +1627,7 @@ def test_https_url_for_plain_http_server(server):
 
 def test_plain_http_hint_for_old_and_new_openssl():
     """OpenSSL words the same mix-up differently by version; the hint must follow both."""
-    from hermes_homebridge.client import _tls_hint
+    from hermes_homebridge.homebridge.client import _tls_hint
     for text in ("[SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1000)",
                  "[SSL: RECORD_LAYER_FAILURE] record layer failure (_ssl.c:1085)"):
         assert "plain HTTP" in _tls_hint(ssl.SSLError(1, text))
@@ -1824,8 +1824,8 @@ def test_put_rejected_with_401_is_not_sent_again(server, applied):
 
 def shared_client(ctx):
     """The client the tools use for these settings."""
-    from hermes_homebridge.client import connect
-    from hermes_homebridge.settings import Settings
+    from hermes_homebridge.homebridge.client import connect
+    from hermes_homebridge.homebridge.settings import Settings
     return connect(Settings(ctx))
 
 
@@ -2047,7 +2047,7 @@ def test_unexpected_error_stays_with_its_change(server, caplog):
 
 def test_unexpected_error_in_the_check_stays_with_its_change(server, monkeypatch):
     """The check fails again while the answer is put together, so that holds only the basics."""
-    write = sys.modules["hermes_homebridge.write"]
+    write = sys.modules["hermes_homebridge.homebridge.write"]
     checked = write.checked
 
     def broken(value, char):
@@ -2099,7 +2099,7 @@ def test_broken_answer_to_a_read_is_a_readable_error(server, answer):
 
 
 def test_oversized_answers_are_refused(server, monkeypatch):
-    client = sys.modules["hermes_homebridge.client"]
+    client = sys.modules["hermes_homebridge.homebridge.client"]
     monkeypatch.setattr(client, "MAX_RESPONSE_BYTES", 4096)
     fake, ctx = server()
     assert "larger than" in call(ctx, "hb_list_accessories")["error"]  # the list is ~19 KB
@@ -2109,8 +2109,8 @@ def test_oversized_answers_are_refused(server, monkeypatch):
 
 
 def test_connect_reuses_client_until_settings_change(server):
-    from hermes_homebridge.client import connect
-    from hermes_homebridge.settings import Settings
+    from hermes_homebridge.homebridge.client import connect
+    from hermes_homebridge.homebridge.settings import Settings
     fake, ctx = server(tls=True, config={"verify_ssl": False})
     settings = Settings(ctx)
     assert connect(settings) is connect(settings)
@@ -2122,7 +2122,7 @@ def test_connect_reuses_client_until_settings_change(server):
 
 
 def test_url_normalisation():
-    from hermes_homebridge.client import normalize_url
+    from hermes_homebridge.homebridge.client import normalize_url
     assert normalize_url("http://homebridge.local:8581/login") == "http://homebridge.local:8581"
     assert normalize_url("192.168.1.50:8581/") == "http://192.168.1.50:8581"
 
@@ -2259,7 +2259,7 @@ def test_filters_without_layout_patterns_keep_rooms_optional(hb, config):
         assert call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=True)["success"]
 
 
-DOCS = [ROOT / "README.md", ROOT / "plugin.yaml", ROOT / "schemas.py", ROOT / "skills" / "homebridge" / "SKILL.md"]
+DOCS = [ROOT / "README.md", ROOT / "plugin.yaml", ROOT / "homebridge" / "schemas.py", ROOT / "skills" / "homebridge" / "SKILL.md"]
 
 
 def test_docs_do_not_promise_hidden_accessories_leave_no_trace():
@@ -2519,8 +2519,8 @@ def test_invalid_timeout_stops_every_call(hb, value):
     (None, 25), ("", 25), (" ", 25), ("30", 30), (" 7.5 ", 7.5), (1, 3), (-5, 3), (100, 100), (1000, 100),
 ])
 def test_timeout_is_kept_between_3_and_100_seconds(hb, value, seconds):
-    from hermes_homebridge.client import connect
-    from hermes_homebridge.settings import Settings
+    from hermes_homebridge.homebridge.client import connect
+    from hermes_homebridge.homebridge.settings import Settings
     _, ctx = hb
     ctx.config["timeout_seconds"] = value
     assert connect(Settings(ctx)).timeout == seconds
@@ -2529,7 +2529,7 @@ def test_timeout_is_kept_between_3_and_100_seconds(hb, value, seconds):
 
 def test_set_many_counts_the_reads_toward_the_time_limit(hb, monkeypatch):
     fake, ctx = hb
-    batch = sys.modules["hermes_homebridge.batch"]
+    batch = sys.modules["hermes_homebridge.homebridge.batch"]
     now = [0]
     monkeypatch.setattr(batch, "_now", lambda: now[0])
 

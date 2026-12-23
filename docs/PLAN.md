@@ -47,8 +47,8 @@ Named sets of settings run with one call, for example "movie": cinema lights off
   value}` per scene name, so they survive updates and need no files. That is the shape of
   `hb_set_many`'s `changes`, so a scene is a saved batch.
 - New tool `hb_scene` (list, run) and `/homebridge scene <name>`. Running calls
-  `write_batch()` in `batch.py`, so name checks, the guard, fault skips and the time limit
-  come with it.
+  `write_batch()` in `homebridge/batch.py`, so name checks, the guard, fault skips and the
+  time limit come with it.
 - Open question: let the agent create scenes, or only the user through `hermes config set`?
   Leaning towards user-only, since scenes can include unlocking.
 

@@ -252,7 +252,7 @@ The plugin also guards the connection on its own:
 
 ## Development
 
-Conventions for contributors and coding agents are in `AGENTS.md`, the roadmap in `PLAN.md`.
+Conventions for contributors and coding agents are in `AGENTS.md`, the roadmap in `docs/PLAN.md`.
 
 ```bash
 python -m pytest        # needs pytest; runs against a fake Homebridge API in tests/
