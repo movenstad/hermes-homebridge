@@ -75,6 +75,12 @@ def secrets(monkeypatch):
     return store
 
 
+@pytest.fixture(autouse=True)
+def fresh_clients():
+    """A new fake server can get the port of an earlier one, and with it that test's client."""
+    sys.modules["hermes_homebridge.homebridge.client"]._clients.clear()
+
+
 @pytest.fixture()
 def hb():
     fake = FakeHomebridge().start()
