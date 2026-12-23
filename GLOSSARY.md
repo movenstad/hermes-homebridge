@@ -5,7 +5,7 @@ Words this project uses with one meaning. Code, tests, docs and issues use them 
 **Accessory**: one service from `GET /api/accessories`, as the plugin shows it, together with
 the room and UI name the layout gives it. A lamp is one accessory. A TV is several: the
 Television, its speaker and each input (listings fold the inputs, see Folded). The
-`Accessory` class in `accessory.py`.
+`Accessory` class in `homebridge/accessory.py`.
 _Avoid_: device (one device can be several accessories), service (only for the raw HAP term).
 
 **Old id**: the id an accessory had before Homebridge UI 5.30.2 (`legacyUniqueId`). It still finds
@@ -18,7 +18,7 @@ Answers always carry the current id.
 
 **Home**: the accessories as one tool call sees them, with their rooms. Read once per call.
 Finding one accessory by name and selecting several by room or query both happen here. The
-`Home` class in `home.py`.
+`Home` class in `homebridge/home.py`.
 
 **Room**: a room from the Homebridge UI layout of the UI user Hermes logs in as. Apple Home
 rooms never reach Homebridge. A layout with only the default room has no rooms.
@@ -45,8 +45,8 @@ change the result (a success, or `done` in a batch, unless there is a fault), si
 may be on its way. It is still not to be reported as done.
 
 **Write**: setting one characteristic on one accessory and reading it back, through `write()` in
-`write.py`. Every write goes through it. The value is checked against the characteristic's
-format and limits first. A value that does not fit is never sent.
+`homebridge/write.py`. Every write goes through it. The value is checked against the
+characteristic's format and limits first. A value that does not fit is never sent.
 
 **Unconfirmed**: a write that may have reached Homebridge without a clear answer coming back: a
 timeout, a dropped connection, a broken answer, an HTTP 5xx, a bridge that did not answer the
@@ -74,7 +74,7 @@ any position other than 0. Blinds and valves are not guarded. Part of every writ
 `accessory_allowlist`, `read_only_accessories`), built from the settings for each call. `Home`
 applies it, and `write()` refuses what it makes read-only. A deny or read-only entry for a room
 that does not exist, or an entry with an unknown prefix that is no name either, stops the call.
-The `AccessoryFilter` class in `accessory_filter.py`.
+The `AccessoryFilter` class in `homebridge/accessory_filter.py`.
 
 **Hidden**: excluded by the accessory filter's deny or allow list. A hidden accessory is left
 out of every listing and refused by every tool. Not secret: a refusal names it and the
@@ -90,5 +90,5 @@ on the same accessory and bridge) is not folded.
 **Read-only**: visible, but matched by `read_only_accessories`, so it is never written to.
 
 **Connection**: the client for the current settings, with its login token and TLS setup, from
-`connect()` in `client.py`. Shared by calls with the same settings. It refuses redirects and
-answers over 8 MiB.
+`connect()` in `homebridge/client.py`. Shared by calls with the same settings. It refuses
+redirects and answers over 8 MiB.

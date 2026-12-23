@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Notes for coding agents (and people) working on hermes-homebridge. Read `README.md` for what
-the plugin does and `PLAN.md` for what is next.
+the plugin does and `docs/PLAN.md` for what is next.
 
 ## What this is
 
@@ -11,23 +11,26 @@ A Hermes Agent plugin that reads and controls Homebridge accessories through the
 | File | Role |
 |---|---|
 | `__init__.py` | `register(ctx)`: tools, the `/homebridge` command, the bundled skill |
-| `settings.py` | `Settings`: plugin settings and secrets, read on every call |
-| `client.py` | HTTP client and `connect(settings)`: login (password or no-auth), token reuse, TLS, no redirects, size cap, JSON shape checks, error messages |
-| `accessory.py` | `Accessory`: one service from the API, its values, names, fault, list and detail forms |
-| `accessory_filter.py` | `AccessoryFilter`: the deny, allow and read-only patterns; no I/O |
-| `home.py` | `Home`: one call's accessories and rooms, with the filter applied; `find` one by name, `select` by room or query |
-| `write.py` | `write()`: the only PUT, with name matching, coercion, checks against the characteristic's limits, the guard and the read-back; `describe()`, the fields every change result shares |
-| `batch.py` | `write_batch()`: several changes in one call, names resolved first, one `write()` each |
-| `tools.py` | Tool handlers and `/homebridge`, one error path for all of them |
-| `schemas.py` | Tool schemas, the text the model sees |
+| `homebridge/settings.py` | `Settings`: plugin settings and secrets, read on every call |
+| `homebridge/client.py` | HTTP client and `connect(settings)`: login (password or no-auth), token reuse, TLS, no redirects, size cap, JSON shape checks, error messages |
+| `homebridge/accessory.py` | `Accessory`: one service from the API, its values, names, fault, list and detail forms |
+| `homebridge/accessory_filter.py` | `AccessoryFilter`: the deny, allow and read-only patterns; no I/O |
+| `homebridge/home.py` | `Home`: one call's accessories and rooms, with the filter applied; `find` one by name, `select` by room or query |
+| `homebridge/write.py` | `write()`: the only PUT, with name matching, coercion, checks against the characteristic's limits, the guard and the read-back; `describe()`, the fields every change result shares |
+| `homebridge/batch.py` | `write_batch()`: several changes in one call, names resolved first, one `write()` each |
+| `homebridge/tools.py` | Tool handlers and `/homebridge`, one error path for all of them |
+| `homebridge/schemas.py` | Tool schemas, the text the model sees |
 | `plugin.yaml` | Manifest: version, tools, env, settings schema |
 | `skills/homebridge/SKILL.md` | How the agent should use the tools, characteristic values |
 | `tests/fake_homebridge.py` | Fake Homebridge UI API, mirrors homebridge-config-ui-x 5.29; `upgrade()` switches to the ids and the `status` per characteristic of 5.31 |
 | `tests/test_plugin.py` | Behaviour tests against the fake |
 | `tests/tls/` | Throwaway self-signed certificate for `localhost`, tests only |
 | `assets/banner.jpg` | 1200x600 banner for the README and the catalog card |
-| `PLAN.md` | Roadmap |
+| `docs/PLAN.md` | Roadmap |
 | `GLOSSARY.md` | The words this project uses (accessory, home, room, write, guard) |
+
+Hermes needs `plugin.yaml` and `__init__.py` at the root. All other plugin code goes in
+`homebridge/`.
 
 ## Commands
 
@@ -53,7 +56,7 @@ pytest on Python 3.11 to 3.14, then validate and doctor against the hermes-agent
 - Semantic commit messages and PR titles: `feat:`, `fix:`, `docs:`, `chore:`, `test:`.
 - Bump `version` in `plugin.yaml` in each PR that changes behaviour: minor for `feat`, patch
   for `fix`.
-- Update `README.md`, the skill and `PLAN.md` in the same PR as the behaviour they describe.
+- Update `README.md`, the skill and `docs/PLAN.md` in the same PR as the behaviour they describe.
 - PR body: what changes, then how it was verified. Say plainly what was not tested live.
 - After a code change, an installed plugin only picks it up after a gateway restart. A new
   chat session is not enough.

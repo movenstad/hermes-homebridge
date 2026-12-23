@@ -9,9 +9,9 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from . import schemas
-from .settings import Settings, is_configured
-from .tools import make_handlers, slash_command
+from .homebridge import schemas
+from .homebridge.settings import Settings, is_configured
+from .homebridge.tools import make_handlers, slash_command
 
 logger = logging.getLogger(__name__)
 
