@@ -23,6 +23,7 @@ import http.client
 import json
 import re
 import ssl
+import sys
 import threading
 import time
 import urllib.error
@@ -32,10 +33,13 @@ from typing import Any, Iterator, Optional
 
 from .settings import CONFIG_PATH, ENV_HINT, Settings, set_hint
 
-try:  # advances through system suspend, unlike time.monotonic on some platforms
-    from hermes_time import deadline_clock as clock
-except Exception:  # pragma: no cover - outside Hermes (tests)
-    clock = time.monotonic
+# A clock that also counts system suspend, which time.monotonic leaves out on Linux and macOS.
+# The same choice as deadline_clock in Hermes' hermes_time.py, which the SDK does not offer.
+_CLOCK_ID = time.CLOCK_MONOTONIC if sys.platform == "darwin" else getattr(time, "CLOCK_BOOTTIME", None)
+
+
+def clock() -> float:
+    return time.monotonic() if _CLOCK_ID is None else time.clock_gettime(_CLOCK_ID)
 
 
 DEFAULT_TIMEOUT = 25.0

@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # The hermes-agent commit this plugin is checked against, here the v1.1.0 release. Bump it on
+  # purpose: main is not always installable, and the PyPI release (0.19.0) has no hermes_sdk.
+  HERMES_AGENT_REF: 064c0c9df2d1df27a813b5978bcd11fd757dcb2d
+
 jobs:
   test:
     name: pytest (Python ${{ matrix.python }})
@@ -19,19 +24,26 @@ jobs:
         python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7
+        with:
+          path: plugin
+      - uses: actions/checkout@v7
+        with:
+          repository: NousResearch/hermes-agent
+          ref: ${{ env.HERMES_AGENT_REF }}
+          path: hermes-agent
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install pytest
+      # hermes_sdk needs only pydantic, so hermes-agent itself is not installed here
+      - run: python -m pip install pytest pydantic
       - run: python -m pytest -q
+        working-directory: plugin
+        env:
+          PYTHONPATH: ${{ github.workspace }}/hermes-agent
 
   plugin:
     name: hermes plugins validate and doctor
     runs-on: ubuntu-latest
-    env:
-      # A hermes-agent commit this plugin was checked against. Bump it on purpose: main is
-      # not always installable, and the PyPI release (0.19.0) has no `plugins validate`.
-      HERMES_AGENT_REF: c86ada7e8f4189acc8d837e69b08d82ad41806f6
     steps:
       - uses: actions/checkout@v7
         with:
@@ -55,7 +67,7 @@ jobs:
         working-directory: plugin
         env:
           HERMES_HOME: ${{ runner.temp }}/hermes-home
-        run: '"$RUNNER_TEMP/hermes-venv/bin/hermes" plugins validate .'
+        run: '"$RUNNER_TEMP/hermes-venv/bin/hermes" plugins validate . --require-sdk'
       - name: hermes plugins doctor
         working-directory: plugin
         env:
