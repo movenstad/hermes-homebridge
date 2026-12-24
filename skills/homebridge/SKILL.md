@@ -1,6 +1,6 @@
 ---
 name: homebridge
-description: "Use when controlling Homebridge/HomeKit accessories. Characteristic names and values."
+description: "Use when controlling or scheduling Homebridge/HomeKit accessories. Characteristic names and values."
 ---
 
 # Homebridge control
@@ -107,6 +107,20 @@ value rather than retrying it.
 Values in `hb_list_accessories` are cached by the Homebridge UI; `hb_get_accessory` asks
 Homebridge again, which is only as fresh as the device plugin behind it.
 Boolean characteristics (On, MotionDetected, ...) come back as true/false.
+
+### Scheduled jobs
+
+For "turn off the study lights at 23:00" or "tell me at night if the garage is open", create a job
+with `cronjob_manage`.
+
+- Set `enabled_toolsets` to `["homebridge"]`, plus any other toolset the job needs, and `skills`
+  to `["hermes-homebridge:homebridge"]`. A job that names no toolsets and only messages the user
+  runs without the Homebridge tools.
+- Nobody can answer questions during the run. Find the accessories now, settle unclear ones with
+  the user, and put their ids and the exact values in the prompt.
+- A job only sees the state at the moment it runs. When the user wants to hear about a change, say
+  how often the job checks and that it can miss what happens in between.
+- Schedule unlocking, opening or disarming only when the user asked for exactly that.
 
 ## Characteristics
 
