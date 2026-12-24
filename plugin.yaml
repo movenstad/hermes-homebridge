@@ -5,6 +5,7 @@ api_version: 1
 requires_hermes: ">=1.1.0"
 description: "Control Homebridge (HomeKit) accessories from Hermes: list, read and set lights, switches, sensors, thermostats and more through the Homebridge UI API."
 author: Martin Ovenstad
+license: MIT
 homepage: https://github.com/movenstad/hermes-homebridge
 tags: [homebridge, homekit, smart-home]
 provides_tools:
