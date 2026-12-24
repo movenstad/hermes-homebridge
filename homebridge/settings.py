@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import math
 import os
-from typing import Any, Optional
+from typing import Any
+
+from hermes_sdk import Services
 
 DEFAULT_URL = "http://homebridge.local:8581"
 URL_ENV = "HOMEBRIDGE_URL"
@@ -39,28 +41,24 @@ class SettingsError(Exception):
     a guessed default could turn off a safety setting."""
 
 
-def _get_secret(name: str) -> Optional[str]:
-    # The active profile's scope only. No os.environ fallback: under a multiplexing gateway it
-    # could hand over another profile's credentials. Failures propagate and stop the call.
-    from agent.secret_scope import get_secret
-
-    return get_secret(name)
-
-
 class Settings:
     """Reads the plugin's settings and secrets at call time, so edits apply without a restart."""
 
-    def __init__(self, ctx: Any = None):
-        self._ctx = ctx
+    def __init__(self, services: Services):
+        self._services = services
+
+    def _secret(self, name: str) -> str:
+        """A secret of the active profile, or empty when it is not set. No os.environ fallback:
+        under a multiplexing gateway it could hand over another profile's credentials. Failures
+        propagate and stop the call, also for a name that plugin.yaml does not declare."""
+        return self._services.secrets.get(name) or ""
 
     def _config(self, key: str, default: Any) -> Any:
         """The setting, or ``default`` when it is not set. Hermes only warns at load time when
         a value has the wrong type (hermes_cli/plugins_manifest.py, validate_config_schema),
         so each property checks its own."""
-        if self._ctx is None:
-            return default
         try:
-            value = self._ctx.get_config(key, default=None)
+            value = self._services.settings.get(key)
         except Exception as exc:
             raise SettingsError(
                 f"Could not read the setting {CONFIG_PATH}.{key} ({exc}). Nothing is done until "
@@ -89,7 +87,7 @@ class Settings:
     @property
     def configured_url(self) -> str:
         """The URL the user set, or empty when falling back to the default."""
-        return str(self._config("url", "") or "").strip() or (_get_secret(URL_ENV) or "").strip()
+        return str(self._config("url", "") or "").strip() or self._secret(URL_ENV).strip()
 
     @property
     def url(self) -> str:
@@ -97,11 +95,11 @@ class Settings:
 
     @property
     def username(self) -> str:
-        return (_get_secret(USER_ENV) or "").strip()
+        return self._secret(USER_ENV).strip()
 
     @property
     def password(self) -> str:
-        return _get_secret(PASSWORD_ENV) or ""
+        return self._secret(PASSWORD_ENV)
 
     @property
     def allow_unsecure(self) -> bool:
@@ -159,7 +157,6 @@ class Settings:
         return min(100.0, max(3.0, seconds))
 
 
-def is_configured(settings: Optional[Settings] = None) -> bool:
+def is_configured(settings: Settings) -> bool:
     """Credentials, or at least a URL: a UI without authentication needs no credentials."""
-    settings = settings or Settings()
     return bool(settings.username and settings.password) or bool(settings.configured_url)

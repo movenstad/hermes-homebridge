@@ -5,15 +5,18 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import re
 import socket
 import ssl
 import sys
 import threading
 import time
-import types
+from functools import partial
 from pathlib import Path
 
 import pytest
+from hermes_sdk.testing import FakeSecrets, FakeServices, FakeSettings, TestHost
+from hermes_sdk.tools import ArgumentError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).parent))
@@ -39,40 +42,46 @@ Accessory = sys.modules["hermes_homebridge.homebridge.accessory"].Accessory
 apply_layout = sys.modules["hermes_homebridge.homebridge.home"].apply_layout
 
 
+MANIFEST = (ROOT / "plugin.yaml").read_text()
+# Hermes refuses to read any other secret for the plugin, and so do the tests.
+DECLARED_ENV = set(re.findall(r"^  - name: (\w+)$", MANIFEST, re.MULTILINE))
+SECRETS = {}  # the active profile's secrets, see the fixture
+
+
 class FakeCtx:
-    """Records what register() registers, like Hermes' PluginContext."""
+    """The plugin in the SDK's offline host, with this test's settings and secrets."""
 
     def __init__(self, config=None):
         self.config = config or {}
-        self.tools, self.commands, self.skills = {}, {}, {}
+        self.tools = {t.name: (partial(self._call, t.name), partial(self._run, "is_tool_available", t.name))
+                      for t in plugin.plugin.tools}
+        self.commands = {"homebridge": partial(self._run, "run_command", "homebridge")}
 
-    def get_config(self, key, default=None):
-        return self.config.get(key, default)
+    def fake_settings(self):
+        return FakeSettings(self.config)
 
-    def register_tool(self, name, toolset, schema, handler, check_fn=None, **kw):
-        assert schema["name"] == name and toolset == "homebridge"
-        self.tools[name] = (handler, check_fn)
+    @property
+    def services(self):
+        return FakeServices(settings=self.fake_settings(), secrets=FakeSecrets(SECRETS, declared=DECLARED_ENV))
 
-    def register_command(self, name, handler, description="", args_hint=""):
-        self.commands[name] = handler
+    def _run(self, method, *args):
+        with TestHost(plugin.plugin, services=self.services) as host:
+            return getattr(host, method)(*args)
 
-    def register_skill(self, name, path, description=""):
-        assert Path(path).is_file()
-        self.skills[name] = path
+    def _call(self, name, args):
+        try:
+            return self._run("call_tool", name, args)
+        except ArgumentError as refused:  # Hermes answers this itself, the tool does not run
+            return json.dumps({"error": str(refused), "error_type": "invalid_arguments"})
 
 
 @pytest.fixture(autouse=True)
-def secrets(monkeypatch):
-    """The test seam for credentials: a stand-in for Hermes' agent.secret_scope, holding the
-    active profile's secrets. Tests change this dict, never os.environ."""
-    store = {"HOMEBRIDGE_USERNAME": USERNAME, "HOMEBRIDGE_PASSWORD": PASSWORD}
-    scope = types.ModuleType("agent.secret_scope")
-    scope.get_secret = lambda name, default=None: store.get(name, default)
-    agent = types.ModuleType("agent")
-    agent.secret_scope = scope
-    monkeypatch.setitem(sys.modules, "agent", agent)
-    monkeypatch.setitem(sys.modules, "agent.secret_scope", scope)
-    return store
+def secrets():
+    """The test seam for credentials: the active profile's secrets, as the SDK hands them out.
+    Tests change this dict, never os.environ."""
+    SECRETS.clear()
+    SECRETS.update(HOMEBRIDGE_USERNAME=USERNAME, HOMEBRIDGE_PASSWORD=PASSWORD)
+    return SECRETS
 
 
 @pytest.fixture(autouse=True)
@@ -85,7 +94,6 @@ def fresh_clients():
 def hb():
     fake = FakeHomebridge().start()
     ctx = FakeCtx({"url": fake.url})
-    plugin.register(ctx)
     yield fake, ctx
     fake.stop()
 
@@ -97,17 +105,21 @@ def call(ctx, name, **args):
     return json.loads(out, parse_constant=lambda c: pytest.fail(f"{c} is not valid JSON"))
 
 
-def test_register_exposes_tools_command_skill(hb):
-    _, ctx = hb
-    assert set(ctx.tools) == {"hb_list_accessories", "hb_get_accessory", "hb_set", "hb_set_many"}
-    assert "homebridge" in ctx.commands and "homebridge" in ctx.skills
-    # manifest declares exactly what register() registers
-    manifest = (ROOT / "plugin.yaml").read_text()
-    for name in ctx.tools:
-        assert f"- {name}" in manifest
+def test_plugin_declares_tools_command_skill():
+    tools = {t.name: t for t in plugin.plugin.tools}
+    assert set(tools) == {"hb_list_accessories", "hb_get_accessory", "hb_set", "hb_set_many"}
+    # users pick this toolset in `hermes tools`; another name would drop their choice
+    assert all(t.toolset == "homebridge" and t.available for t in tools.values())
+    extensions = {type(e).__name__: e for e in plugin.plugin.extensions}
+    assert extensions["SlashCommand"].name == "homebridge"
+    assert extensions["Skill"].name == "homebridge" and (ROOT / extensions["Skill"].path).is_file()
+    # manifest declares exactly what the plugin does
+    for name in tools:
+        assert f"- {name}" in MANIFEST
+    assert DECLARED_ENV == {"HOMEBRIDGE_URL", "HOMEBRIDGE_USERNAME", "HOMEBRIDGE_PASSWORD"}
     # the filter settings are declared, so Hermes Desktop shows them in the settings form
     for key in ("accessory_denylist", "accessory_allowlist", "read_only_accessories"):
-        assert f"  {key}:\n    type: list" in manifest
+        assert f"  {key}:\n    type: list" in MANIFEST
 
 
 def test_check_fn_needs_credentials_or_url(hb, secrets):
@@ -126,6 +138,7 @@ def test_list_and_filter(hb):
     fake, ctx = hb
     out = call(ctx, "hb_list_accessories")
     assert out["count"] == 5
+    assert call(ctx, "hb_list_accessories", query=None, room=None) == out  # models send null for "left out"
     lamp = next(a for a in out["accessories"] if a["name"] == "Living Room Lamp")
     assert lamp["values"] == {"On": False, "Brightness": 40}
     assert lamp["writable"] == ["On", "Brightness", "BrightnessChange"]
@@ -598,7 +611,7 @@ def test_fake_parses_like_the_ui():
 
 @pytest.mark.parametrize("value", [
     "0abc", "0x1", "0.9", 0.9, -0.5, "1_0", "１", "nan", "inf", "-inf", "1e999",
-    float("nan"), float("inf"), True, None, "", "unlock", [0], {"value": 0}, 2, -1,
+    True, "", "unlock", 2, -1,
 ])
 @pytest.mark.parametrize("allow", [False, True])
 def test_malformed_guarded_values_are_never_sent(hb, value, allow):
@@ -611,6 +624,19 @@ def test_malformed_guarded_values_are_never_sent(hb, value, allow):
     assert out["characteristic"] == "LockTargetState" and "Not sent" in out["error"]
     assert puts(fake) == []
     assert _svc(fake, "Front Door")["values"]["LockTargetState"] == 1
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), None, [0], {"value": 0}])
+def test_values_that_are_no_value_are_refused_by_hermes(hb, value):
+    """The signature allows a bool, a number or text. Hermes refuses the rest before the tool
+    runs, with unlocking allowed too."""
+    fake, ctx = hb
+    ctx.config["allow_unsecure_actions"] = True
+    unlock = change("Front Door", "LockTargetState", value)
+    for out in (call(ctx, "hb_set", **unlock),
+                call(ctx, "hb_set_many", changes=[change("Kitchen Lamp", "On", False), unlock])):
+        assert out["error_type"] == "invalid_arguments"
+    assert fake.requests == []
 
 
 @pytest.mark.parametrize("allow", [False, True])
@@ -713,10 +739,9 @@ def test_read_only_door_is_refused_without_naming_the_guard_setting(server):
     ("Living Room Lamp", "Brightness", "bright", "must be a number"),
     ("Living Room Lamp", "On", 2, "true or false"),
     ("Living Room Lamp", "On", "maybe", "true or false"),
-    ("Living Room Lamp", "On", [True], "true or false"),
     ("Hallway Thermostat", "TargetTemperature", 21.3, "steps of 0.5 from 10"),
     ("Hallway Thermostat", "TargetTemperature", 9.5, "between 10 and 38"),
-    ("Hallway Thermostat", "TargetTemperature", float("inf"), "must be a number"),
+    ("Hallway Thermostat", "TargetTemperature", "1e999", "must be a number"),
     ("Hallway Thermostat", "TargetTemperature", "NaN", "must be a number"),
     ("Hallway Thermostat", "ConfiguredName", 21, "must be a string"),
     ("Den TV", "RemoteKey", 17, "between 0 and 16"),
@@ -730,7 +755,7 @@ def test_invalid_values_are_refused_before_any_put(server, accessory, characteri
     assert out["accessory"] == accessory and puts(fake) == []
     out = call(ctx, "hb_set_many", changes=[change(accessory, characteristic, value)])
     assert out["summary"] == {"failed": 1} and error in out["results"][0]["error"]
-    assert out["results"][0]["requested"] in (value, repr(value))  # as given, NaN as text
+    assert out["results"][0]["requested"] == value  # as given
     assert puts(fake) == []
 
 
@@ -887,22 +912,26 @@ def test_set_many_checks_every_entry_first(hb):
     fake, ctx = hb
     out = call(ctx, "hb_set_many", changes=[
         change("Kitchen Lamp", "On", False),
-        {"accessory": "Living Room Lamp", "characteristic": "On"},
-        {"accessory": "", "characteristic": "On", "value": True},
-        "Kitchen Lamp",
+        change("Living Room Lamp", " ", True),
+        change("", "On", True),
     ])
     assert "Nothing was written" in out["error"]
-    assert [p["index"] for p in out["problems"]] == [1, 2, 3]
-    assert "No value" in out["problems"][0]["error"]
+    assert [p["index"] for p in out["problems"]] == [1, 2]
+    assert "No characteristic" in out["problems"][0]["error"]
     assert puts(fake) == []
-    assert "No changes" in call(ctx, "hb_set_many", changes=[])["error"]
-    assert "No changes" in call(ctx, "hb_set_many")["error"]
-    out = call(ctx, "hb_set_many", changes=[change("Kitchen Lamp", "On", False)] * 21)
-    assert "at most 20" in out["error"]
-    assert puts(fake) == []
-    # some models send the list as a JSON string
-    out = call(ctx, "hb_set_many", changes=json.dumps([change("Kitchen Lamp", "On", False)]))
-    assert out["summary"] == {"done": 1}
+
+
+@pytest.mark.parametrize("args, problem", [
+    ({}, "changes: Field required"),
+    ({"changes": []}, "at least 1 item"),
+    ({"changes": [{"accessory": "Kitchen Lamp", "characteristic": "On", "value": False}] * 21}, "at most 20 items"),
+    ({"changes": [{"accessory": "Kitchen Lamp", "characteristic": "On"}]}, "changes.0.value: Field required"),
+])
+def test_set_many_lists_that_do_not_fit_are_refused_by_hermes(hb, args, problem):
+    fake, ctx = hb
+    out = call(ctx, "hb_set_many", **args)
+    assert out["error_type"] == "invalid_arguments" and problem in out["error"]
+    assert fake.requests == []
 
 
 def test_set_many_skips_faulted_accessories(hb):
@@ -1587,7 +1616,6 @@ def server():
         fake = FakeHomebridge(**fake_opts).start()
         started.append(fake)
         ctx = FakeCtx({"url": fake.url, "timeout_seconds": 5, **(config or {})})
-        plugin.register(ctx)
         return fake, ctx
 
     yield start
@@ -1673,14 +1701,11 @@ def test_user_with_2fa(server, secrets):
 # ------------------------------------------------------------------ hardening (#27)
 
 
-def test_credentials_come_from_the_secret_scope_only(server, secrets, monkeypatch):
-    """No os.environ fallback, not even when Hermes' secret scope cannot be imported."""
+def test_credentials_never_come_from_the_environment(server, secrets, monkeypatch):
     del secrets["HOMEBRIDGE_PASSWORD"]
     monkeypatch.setenv("HOMEBRIDGE_PASSWORD", PASSWORD)
     fake, ctx = server()
     assert "Only one of HOMEBRIDGE_USERNAME" in call(ctx, "hb_list_accessories")["error"]
-    monkeypatch.setitem(sys.modules, "agent.secret_scope", None)  # import now fails
-    assert "secret_scope" in call(ctx, "hb_list_accessories")["error"]
     assert not any(p == "/api/auth/login" for _, p in fake.requests)
 
 
@@ -1689,10 +1714,10 @@ def test_secret_scope_failure_stops_the_call(server, secrets, monkeypatch):
     monkeypatch.setenv("HOMEBRIDGE_PASSWORD", PASSWORD)
     fake, ctx = server()
 
-    def unscoped(name, default=None):
+    def unscoped(self, name):
         raise RuntimeError(f"get_secret({name!r}) called with no profile secret scope active")
 
-    monkeypatch.setattr(sys.modules["agent.secret_scope"], "get_secret", unscoped)
+    monkeypatch.setattr(FakeSecrets, "get", unscoped)
     assert "no profile secret scope" in call(ctx, "hb_list_accessories")["error"]
     assert "no profile secret scope" in ctx.commands["homebridge"]("")  # not "not configured"
     assert ctx.tools["hb_set"][1]() is False  # check_fn never raises
@@ -1832,7 +1857,7 @@ def shared_client(ctx):
     """The client the tools use for these settings."""
     from hermes_homebridge.homebridge.client import connect
     from hermes_homebridge.homebridge.settings import Settings
-    return connect(Settings(ctx))
+    return connect(Settings(ctx.services))
 
 
 CUT_OFF = {
@@ -2118,11 +2143,11 @@ def test_connect_reuses_client_until_settings_change(server):
     from hermes_homebridge.homebridge.client import connect
     from hermes_homebridge.homebridge.settings import Settings
     fake, ctx = server(tls=True, config={"verify_ssl": False})
-    settings = Settings(ctx)
-    assert connect(settings) is connect(settings)
-    first = connect(settings)
+    first = connect(Settings(ctx.services))
+    assert connect(Settings(ctx.services)) is first
     ctx.config["timeout_seconds"] = 7
-    assert connect(settings) is not first and connect(settings).timeout == 7.0
+    changed = connect(Settings(ctx.services))
+    assert changed is not first and changed.timeout == 7.0
     ctx.config["verify_ssl"] = True  # now the self-signed certificate is checked again
     assert "not trusted" in call(ctx, "hb_list_accessories")["error"]
 
@@ -2194,15 +2219,24 @@ def test_unset_or_empty_filter_lists_filter_nothing(hb, value):
     assert call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=True)["success"]
 
 
+class BrokenSettings(FakeSettings):
+    broken = frozenset()
+
+    def get(self, key, default=None):
+        if key in self.broken:
+            raise RuntimeError("config.yaml could not be parsed")
+        return super().get(key, default)
+
+
 class BrokenCtx(FakeCtx):
     def __init__(self, config, broken):
         super().__init__(config)
         self.broken = broken
 
-    def get_config(self, key, default=None):
-        if key in self.broken:
-            raise RuntimeError("config.yaml could not be parsed")
-        return super().get_config(key, default)
+    def fake_settings(self):
+        settings = BrokenSettings(self.config)
+        settings.broken = self.broken
+        return settings
 
 
 @pytest.mark.parametrize("key", [
@@ -2212,7 +2246,6 @@ class BrokenCtx(FakeCtx):
 def test_a_setting_that_cannot_be_read_stops_the_call(server, key):
     fake, _ = server()
     ctx = BrokenCtx({"url": fake.url}, {key})
-    plugin.register(ctx)
     out = call(ctx, "hb_set", accessory="Front Door", characteristic="LockTargetState", value=0)
     assert f"settings.{key}" in out["error"] and "could not be parsed" in out["error"]
     if key != "allow_unsecure_actions":  # only writes depend on it
@@ -2265,7 +2298,7 @@ def test_filters_without_layout_patterns_keep_rooms_optional(hb, config):
         assert call(ctx, "hb_set", accessory="Kitchen Lamp", characteristic="On", value=True)["success"]
 
 
-DOCS = [ROOT / "README.md", ROOT / "plugin.yaml", ROOT / "homebridge" / "schemas.py", ROOT / "skills" / "homebridge" / "SKILL.md"]
+DOCS = [ROOT / "README.md", ROOT / "plugin.yaml", ROOT / "homebridge" / "tools.py", ROOT / "skills" / "homebridge" / "SKILL.md"]
 
 
 def test_docs_do_not_promise_hidden_accessories_leave_no_trace():
@@ -2529,7 +2562,7 @@ def test_timeout_is_kept_between_3_and_100_seconds(hb, value, seconds):
     from hermes_homebridge.homebridge.settings import Settings
     _, ctx = hb
     ctx.config["timeout_seconds"] = value
-    assert connect(Settings(ctx)).timeout == seconds
+    assert connect(Settings(ctx.services)).timeout == seconds
     assert call(ctx, "hb_list_accessories")["count"] == 5
 
 

@@ -6,11 +6,12 @@ the plugin does and `docs/PLAN.md` for what is next.
 ## What this is
 
 A Hermes Agent plugin that reads and controls Homebridge accessories through the Homebridge UI
-(homebridge-config-ui-x) REST API. Python standard library only.
+(homebridge-config-ui-x) REST API. Built on the Hermes plugin SDK (`hermes_sdk`). Apart from that
+and `pydantic`, which Hermes ships, Python standard library only.
 
 | File | Role |
 |---|---|
-| `__init__.py` | `register(ctx)`: tools, the `/homebridge` command, the bundled skill |
+| `__init__.py` | Exports `plugin`, where Hermes looks for it |
 | `homebridge/settings.py` | `Settings`: plugin settings and secrets, read on every call |
 | `homebridge/client.py` | HTTP client and `connect(settings)`: login (password or no-auth), token reuse, TLS, no redirects, size cap, JSON shape checks, error messages |
 | `homebridge/accessory.py` | `Accessory`: one service from the API, its values, names, fault, list and detail forms |
@@ -18,8 +19,7 @@ A Hermes Agent plugin that reads and controls Homebridge accessories through the
 | `homebridge/home.py` | `Home`: one call's accessories and rooms, with the filter applied; `find` one by name, `select` by room or query |
 | `homebridge/write.py` | `write()`: the only PUT, with name matching, coercion, checks against the characteristic's limits, the guard and the read-back; `describe()`, the fields every change result shares |
 | `homebridge/batch.py` | `write_batch()`: several changes in one call, names resolved first, one `write()` each |
-| `homebridge/tools.py` | Tool handlers and `/homebridge`, one error path for all of them |
-| `homebridge/schemas.py` | Tool schemas, the text the model sees |
+| `homebridge/tools.py` | `plugin`: the tools with the text the model sees, `/homebridge` and the skill; one error path for all tools |
 | `plugin.yaml` | Manifest: version, tools, env, settings schema |
 | `skills/homebridge/SKILL.md` | How the agent should use the tools, characteristic values |
 | `tests/fake_homebridge.py` | Fake Homebridge UI API, mirrors homebridge-config-ui-x 5.29; `upgrade()` switches to the ids and the `status` per characteristic of 5.31 |
@@ -35,19 +35,21 @@ Hermes needs `plugin.yaml` and `__init__.py` at the root. All other plugin code 
 ## Commands
 
 ```bash
-python -m pytest -q             # needs pytest, nothing else
-hermes plugins validate .       # needs a hermes CLI
+PYTHONPATH=<hermes-agent checkout> python -m pytest -q   # needs pytest and pydantic
+hermes plugins validate . --require-sdk                  # needs a hermes CLI
 hermes plugins doctor . --ci
 ```
 
-Without a hermes CLI, run the last two from a throwaway hermes-agent checkout with a temporary
-`HERMES_HOME`. Run them whenever `plugin.yaml` or `register()` changes. The PyPI release of
-hermes-agent has no `plugins validate` yet. Install a checkout with `uv sync --frozen` on
+The tests import `hermes_sdk` from a hermes-agent checkout, 1.1.0 or newer. It does not have to
+be installed for them. Without a hermes CLI, run the last two from a throwaway hermes-agent
+checkout with a temporary `HERMES_HOME`. Run them whenever `plugin.yaml` or a declaration in
+`homebridge/tools.py` changes. `hermes plugins manifest .` updates `provides_tools`. The PyPI release of
+hermes-agent has no `hermes_sdk` yet. Install a checkout with `uv sync --frozen` on
 Python 3.14: its dependencies are pinned for 3.14 only, and a plain `pip install` from git
 can fail to resolve them.
 
 CI (`.github/workflows/ci.yml`) runs all three on every pull request and push to `main`:
-pytest on Python 3.11 to 3.14, then validate and doctor against the hermes-agent commit in
+pytest on Python 3.11 to 3.14, then validate and doctor, all against the hermes-agent commit in
 `HERMES_AGENT_REF`. Bump that commit in its own PR when you want checks against a newer Hermes.
 
 ## Workflow
@@ -80,11 +82,16 @@ say what kind of setup it was (Homebridge and UI versions, plugin type), not who
   matters. Do not guess value meanings; HAP-NodeJS `CharacteristicDefinitions.ts` has them.
 - When the plugin starts relying on more API behaviour, teach `tests/fake_homebridge.py` the
   same behaviour first, copied from the UI source, then test against it.
-- Tool handlers return a JSON string and never raise into the agent loop. Expected problems
+- Of Hermes, import only the public `hermes_sdk`, also in helpers, type hints and fallbacks.
+  `validate --require-sdk` refuses anything else, and the Hermes catalog runs that check.
+- A tool's signature, docstring and `Field` descriptions are what the model sees. Hermes refuses
+  arguments that do not fit the signature before the tool runs, so do not check types again. An
+  argument that can be left out also takes `None`, since models send null for it.
+- Tools return a JSON string and never raise into the agent loop (`_answer`). Expected problems
   become `{"error": ...}` with a hint at the fix (which setting, which command).
 - Settings and secrets are read on every call through `Settings`, so config changes apply
   without a restart. Secrets come from `HOMEBRIDGE_USERNAME` / `HOMEBRIDGE_PASSWORD` only;
-  never log or return them.
+  never log or return them. Hermes hands out only names that `plugin.yaml` declares.
 - Report Homebridge's view honestly: read-backs can be stale, `fault: true` means values may be
   old, and `not_responding` names what did not answer (HomeKit "No Response"). Only reads of one
   accessory and write answers can show that, from UI 5.30.0. A missing `status` on a read is never

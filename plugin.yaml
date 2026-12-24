@@ -1,14 +1,15 @@
 name: hermes-homebridge
-version: 0.12.1
+version: 0.13.0
 manifest_version: 2
 api_version: 1
+requires_hermes: ">=1.1.0"
 description: "Control Homebridge (HomeKit) accessories from Hermes: list, read and set lights, switches, sensors, thermostats and more through the Homebridge UI API."
 author: Martin Ovenstad
 homepage: https://github.com/movenstad/hermes-homebridge
 tags: [homebridge, homekit, smart-home]
 provides_tools:
-  - hb_list_accessories
   - hb_get_accessory
+  - hb_list_accessories
   - hb_set
   - hb_set_many
 requires_env:
@@ -17,6 +18,9 @@ requires_env:
   - name: HOMEBRIDGE_PASSWORD
     description: "Password for that Homebridge UI user. Leave empty if the UI runs without authentication."
     secret: true
+optional_env:
+  - name: HOMEBRIDGE_URL
+    description: "Homebridge UI address, for example http://192.168.1.50:8581. Only used while the url setting is empty."
 config_schema:
   url:
     type: str

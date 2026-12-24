@@ -1,1 +1,1 @@
-"""The plugin code behind register(): tools, writes, filter, HTTP client and settings."""
+"""The plugin code: tools, writes, filter, HTTP client and settings."""

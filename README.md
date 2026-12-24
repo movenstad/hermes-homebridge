@@ -4,7 +4,7 @@
 
 A community plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) that reads and controls your [Homebridge](https://homebridge.io) accessories. It talks to the Homebridge UI (homebridge-config-ui-x) REST API, so the lights, switches, sensors, thermostats, locks, blinds and TVs that Homebridge puts in Apple Home can be read and switched from any Hermes chat.
 
-Standard library only. No extra Python packages.
+No extra Python packages: only the standard library and what Hermes ships.
 
 > Not affiliated with or endorsed by the Homebridge project, Apple or Nous Research. The Homebridge name and logo belong to the Homebridge project.
 
@@ -38,7 +38,7 @@ The tools are in the `homebridge` toolset. They show up once the plugin has a lo
 - Homebridge with the Homebridge UI. Tested against Homebridge 2.4.0 and 2.6.0, UI 5.29.0 and UI 5.31.0.
 - Homebridge in insecure mode, which accessory control in the UI needs anyway. It is the default for `hb-service` installs. If it is off, turn on "Enable UI Accessory Control" in the Homebridge UI, under Settings > Startup & Environment, and restart Homebridge.
 - A Homebridge UI user for Hermes, unless the UI runs without authentication (`auth` set to `none`). A non-admin user is enough, since the accessory API needs no admin rights. The plugin cannot enter 2FA codes, so the user can't have 2FA set up.
-- Hermes Agent 1.0.8 or newer (will work on older versions, but not spent a lot of time testing them).
+- Hermes Agent 1.1.0 or newer. The plugin is built on the Hermes plugin SDK, which older versions do not have. On an older Hermes, use plugin version 0.12.1.
 - A network path from the Hermes host to the Homebridge UI, usually port 8581.
 
 ## Install and set up
@@ -221,7 +221,7 @@ Things to know:
 
 - **Network.** It talks only to the Homebridge UI address you set (`http://homebridge.local:8581` when none is set). It calls no other service, sends no telemetry and never checks for updates.
 - **Devices.** `hb_set` and `hb_set_many` change real devices: lights, locks, doors, garage doors, windows, blinds, heating. The plugin asks for no confirmation of its own, the agent decides. Use the unlock guard (see Safety) and the read-only list to limit that.
-- **Credentials.** Hermes stores `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` in the `.env` of your Hermes profile. The plugin reads them, and `HOMEBRIDGE_URL`, only through Hermes' `get_secret`, which knows which profile a call belongs to. The plugin has no fallback of its own. Hermes itself still reads the process environment in a single-profile setup, so variables set there keep working. If Hermes cannot read a secret, the call stops with an error.
+- **Credentials.** Hermes stores `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` in the `.env` of your Hermes profile. The plugin reads them, and `HOMEBRIDGE_URL`, only through the secrets service of the Hermes plugin SDK, which knows which profile a call belongs to. The plugin has no fallback of its own. Hermes itself still reads the process environment in a single-profile setup, so variables set there keep working. If Hermes cannot read a secret, the call stops with an error.
 - **Login token.** The token from the Homebridge UI stays in the gateway's memory and is never written to disk. The plugin logs in again before it expires.
 - **Files.** It reads the certificate file named in `ca_file`, when that is set, and nothing else outside its own code. It writes no files and keeps no state.
 - **Processes.** It runs no shell commands and starts no background processes. It makes no request until a tool or `/homebridge` runs.
@@ -255,11 +255,13 @@ The plugin also guards the connection on its own:
 Conventions for contributors and coding agents are in `AGENTS.md`, the roadmap in `docs/PLAN.md`.
 
 ```bash
-python -m pytest        # needs pytest; runs against a fake Homebridge API in tests/
-hermes plugins validate .
+PYTHONPATH=<hermes-agent checkout> python -m pytest   # runs against a fake Homebridge API in tests/
+hermes plugins validate . --require-sdk
 hermes plugins doctor . --ci
 ```
 
-CI runs the same three on every pull request: pytest on Python 3.11 to 3.14, and the plugin checks against a pinned hermes-agent commit.
+The tests need `pytest`, `pydantic` and a hermes-agent checkout, version 1.1.0 or newer, for the plugin SDK (`hermes_sdk`). Hermes itself does not have to be installed for them.
 
-`tests/fake_homebridge.py` copies the request handling of homebridge-config-ui-x 5.29 (password and no-auth login, 2FA refusal, Bearer auth, the accessory list, room layouts, and the PUT type checks). It can also switch to the accessory ids of UI 5.31 and the status it sends per characteristic, with devices that do not answer or refuse a value. It can serve HTTPS with `tests/tls/`, a throwaway self-signed certificate for `localhost` made only for these tests. Tests can also make it answer with redirects, JSON of the wrong shape or oversized bodies, answer as if insecure mode is off, answer late, cut an answer off or drop the connection. Credentials reach the plugin through a stand-in for Hermes' `agent.secret_scope`, never through environment variables.
+CI runs the same three on every pull request: pytest on Python 3.11 to 3.14, and the plugin checks, all against a pinned hermes-agent commit.
+
+`tests/fake_homebridge.py` copies the request handling of homebridge-config-ui-x 5.29 (password and no-auth login, 2FA refusal, Bearer auth, the accessory list, room layouts, and the PUT type checks). It can also switch to the accessory ids of UI 5.31 and the status it sends per characteristic, with devices that do not answer or refuse a value. It can serve HTTPS with `tests/tls/`, a throwaway self-signed certificate for `localhost` made only for these tests. Tests can also make it answer with redirects, JSON of the wrong shape or oversized bodies, answer as if insecure mode is off, answer late, cut an answer off or drop the connection. The tests run the plugin in the SDK's offline host, which hands it settings and credentials. They never come from environment variables.

@@ -14,7 +14,6 @@ seconds by default and a plugin cannot raise that, so no new write starts once t
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from .accessory import NOT_RESPONDING_NOTE, Accessory
@@ -22,7 +21,7 @@ from .client import clock
 from .home import Home, ToolError
 from .write import DIFFERS_NOTE, READ_BACK_NOTE, describe, unexpected, write_and_read_back
 
-MAX_CHANGES = 20
+MAX_CHANGES = 20  # Hermes checks it, from the signature of hb_set_many
 TIME_BUDGET_SECONDS = 300.0
 STATUSES = ("done", "failed", "unconfirmed", "blocked", "skipped_fault", "not_started")
 
@@ -34,41 +33,16 @@ READ_BACK_FAULT = (
 )
 
 
-def _parse(changes: Any) -> list:
-    """The changes as a list. Some models send the array as a JSON string."""
-    if isinstance(changes, str) and changes.strip():
-        try:
-            changes = json.loads(changes)
-        except ValueError:
-            raise ToolError({"error": "changes must be a list of {accessory, characteristic, value}."})
-    if changes is None or changes == "" or changes == []:
-        raise ToolError({"error": "No changes given. Pass a list of {accessory, characteristic, value}."})
-    if not isinstance(changes, list):
-        raise ToolError({"error": "changes must be a list of {accessory, characteristic, value}."})
-    if len(changes) > MAX_CHANGES:
-        raise ToolError({
-            "error": f"{len(changes)} changes in one call; send at most {MAX_CHANGES} and put the "
-                     f"rest in another call.",
-        })
-    return changes
-
-
-def _resolve(home: Home, changes: list) -> list[tuple[Accessory, str, Any]]:
+def _resolve(home: Home, changes: list[dict]) -> list[tuple[Accessory, str, Any]]:
     """Every change with its accessory. Raises ToolError listing each change that has a problem,
     so nothing is written when any name does not resolve."""
     home.accessories  # a problem with the whole home (the filter's layout) is not per change
     resolved, problems = [], []
     for i, entry in enumerate(changes):
-        if not isinstance(entry, dict):
-            problems.append({"index": i, "error": "Each change needs accessory, characteristic and value."})
-            continue
-        name = str(entry.get("accessory") or "").strip()
-        characteristic = str(entry.get("characteristic") or "").strip()
+        name, characteristic = entry["accessory"].strip(), entry["characteristic"].strip()
         problem: dict = {}
         if not characteristic:
             problem = {"error": "No characteristic given (for example On, Brightness, TargetTemperature)."}
-        elif "value" not in entry:
-            problem = {"error": "No value given."}
         else:
             try:
                 resolved.append((home.find(name), characteristic, entry["value"]))
@@ -89,11 +63,12 @@ def _result(acc: Accessory, characteristic: str, value: Any, status: str) -> dic
     return {**describe(acc, characteristic, value), "status": status, "now": None}
 
 
-def write_batch(home: Home, changes: Any, *, allow_unsecure: bool) -> dict:
-    """Resolve every change, then write them in order. Returns the tool's answer: a ``summary``
-    of counts per status, and one result per change in the order given."""
+def write_batch(home: Home, changes: list[dict], *, allow_unsecure: bool) -> dict:
+    """Resolve every change (accessory, characteristic and value), then write them in order.
+    Returns the tool's answer: a ``summary`` of counts per status, and one result per change in
+    the order given."""
     start, stopped = _now(), False  # reading the accessory list counts toward the time limit too
-    resolved = _resolve(home, _parse(changes))
+    resolved = _resolve(home, changes)
     latest: dict[str, Accessory] = {}  # the newest read-back of each accessory written to
     results: list[dict] = []
     fault_notes: dict[str, None] = {}  # one of each, in order
