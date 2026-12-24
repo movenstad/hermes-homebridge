@@ -39,7 +39,7 @@ The tools are in the `homebridge` toolset. They show up once the plugin has a lo
 - Homebridge with the Homebridge UI. Tested against Homebridge 2.4.0 and 2.6.0, UI 5.29.0 and UI 5.31.0.
 - Homebridge in insecure mode, which accessory control in the UI needs anyway. It is the default for `hb-service` installs. If it is off, turn on "Enable UI Accessory Control" in the Homebridge UI, under Settings > Startup & Environment, and restart Homebridge.
 - A Homebridge UI user for Hermes, unless the UI runs without authentication (`auth` set to `none`). A non-admin user is enough, since the accessory API needs no admin rights. The plugin cannot enter 2FA codes, so the user can't have 2FA set up.
-- Hermes Agent 1.1.0 or newer. The plugin is built on the Hermes plugin SDK, which older versions do not have. On an older Hermes, use plugin version 0.12.1.
+- Hermes Agent 1.1.0 or newer.
 - A network path from the Hermes host to the Homebridge UI, usually port 8581.
 
 ## Install and set up
