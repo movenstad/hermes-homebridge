@@ -18,6 +18,7 @@ Ask in plain words. The agent finds the accessory, checks what it can set and re
 | "Dim the Living Room Lamp to 30%" | Sets `Brightness` with `hb_set` |
 | "Turn off the lights in the Study" | Lists the room, picks the lights and switches them with one `hb_set_many` call |
 | "Is the front door locked?" | Reads the lock live with `hb_get_accessory` |
+| "Turn off the Study lights every night at 23:00" | Creates a scheduled job that can use the Homebridge tools, once you approve it |
 | "Switch the Den TV to HDMI 2" | Reads the TV's inputs, then sets `ActiveIdentifier` |
 
 What the plugin adds to Hermes:

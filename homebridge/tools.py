@@ -33,7 +33,7 @@ plugin = Plugin()
 plugin.skill(
     "homebridge",
     "skills/homebridge/SKILL.md",
-    "Use when controlling Homebridge/HomeKit accessories. Characteristic names and values.",
+    "Use when controlling or scheduling Homebridge/HomeKit accessories. Characteristic names and values.",
 )
 
 NO_ACCESSORIES_NOTE = "Homebridge has no accessories to show."
