@@ -266,3 +266,7 @@ The tests need `pytest`, `pydantic` and a hermes-agent checkout, version 1.1.0 o
 CI runs the same three on every pull request: pytest on Python 3.11 to 3.14, and the plugin checks, all against a pinned hermes-agent commit.
 
 `tests/fake_homebridge.py` copies the request handling of homebridge-config-ui-x 5.29 (password and no-auth login, 2FA refusal, Bearer auth, the accessory list, room layouts, and the PUT type checks). It can also switch to the accessory ids of UI 5.31 and the status it sends per characteristic, with devices that do not answer or refuse a value. It can serve HTTPS with `tests/tls/`, a throwaway self-signed certificate for `localhost` made only for these tests. Tests can also make it answer with redirects, JSON of the wrong shape or oversized bodies, answer as if insecure mode is off, answer late, cut an answer off or drop the connection. The tests run the plugin in the SDK's offline host, which hands it settings and credentials. They never come from environment variables.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

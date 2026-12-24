@@ -72,6 +72,8 @@ Let a state change (motion, door opened, leak) wake the agent instead of polling
 - Going public (#30): the repository keeps its history. A review found no credentials, and the
   owner accepted what is left in the early history. A rewrite would not remove it from GitHub,
   which keeps pull-request refs and edit history. The owner changes the visibility.
+- Hermes catalog (#31): the license and the metadata are in place. The owner submits the catalog
+  entry once the repository is public.
 
 ## Out of scope
 
