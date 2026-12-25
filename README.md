@@ -29,53 +29,100 @@ What the plugin adds to Hermes:
 | Tool | `hb_get_accessory` | Reads one accessory live, with min, max, step and valid values. For a TV, also its inputs and speaker. |
 | Tool | `hb_set` | Sets one characteristic (`On`, `Brightness`, `TargetTemperature`, ...). Takes a name or an id. |
 | Tool | `hb_set_many` | Makes up to 20 changes in one call, such as every light in a room, with one result per change. |
-| Command | `/homebridge [filter]` | Quick status list in chat, grouped by room, without a model call. |
+| Command | `/homebridge [filter]` | Quick status list in chat, grouped by room, without a model call. The filter is words from a name, type, room or bridge. |
 | Skill | `hermes-homebridge:homebridge` | Characteristic names and values for lights, climate, blinds, locks, valves and TVs, checked against HAP-NodeJS, so the agent does not guess. |
 
-The tools are in the `homebridge` toolset. They show up once the plugin has a login or a URL. Turn the toolset on or off per platform with `hermes tools`.
+The tools are in the `homebridge` toolset and show up once the plugin has a login or a URL. `hermes tools` in a terminal turns the toolset on or off per platform, for example off in Discord and on everywhere else.
 
 ## Requirements
 
 - Homebridge with the Homebridge UI. Tested against Homebridge 2.4.0 and 2.6.0, UI 5.29.0 and UI 5.31.0.
-- Homebridge in insecure mode, which accessory control in the UI needs anyway. It is the default for `hb-service` installs. If it is off, turn on "Enable UI Accessory Control" in the Homebridge UI, under Settings > Startup & Environment, and restart Homebridge.
+- Homebridge in insecure mode, which accessory control in the UI needs anyway. It is on by default when Homebridge runs with `hb-service`. If it is off, turn on "Enable UI Accessory Control" in the Homebridge UI, under Settings > Startup & Environment, and restart Homebridge.
 - A Homebridge UI user for Hermes, unless the UI runs without authentication (`auth` set to `none`). A non-admin user is enough, since the accessory API needs no admin rights. The plugin cannot enter 2FA codes, so the user can't have 2FA set up.
 - Hermes Agent 1.1.0 or newer.
-- A network path from the Hermes host to the Homebridge UI, usually port 8581.
+- The machine Hermes runs on can reach the Homebridge UI, usually on port 8581. For Hermes Desktop on its own, that machine is your computer.
 
 ## Install and set up
 
-1. Create the Homebridge UI user under Homebridge UI > User Accounts. Skip this if the UI runs without authentication.
-2. Install the plugin:
+First create a user for Hermes in the Homebridge UI, under User Accounts. Skip this if the UI runs without authentication.
+
+Then follow one of the two guides. Both give the same result:
+
+- [In the Hermes app](#in-the-hermes-app): you use Hermes Desktop, or the Hermes Webapp in a browser. No terminal needed.
+- [In a terminal](#in-a-terminal): you run the Hermes gateway on a server, in a container or for chat apps such as Telegram and Discord, or you prefer the command line.
+
+The plugin runs where Hermes runs. If your app is connected to Hermes on another machine, the plugin is installed there, and that machine has to reach the Homebridge UI.
+
+### In the Hermes app
+
+1. Open **Hermes Market** in the sidebar (**Capabilities** in the classic layout) and stay on the Plugins tab.
+2. Search for `homebridge`. If this plugin is in the list, press **Install** on it. If not, press **+** (**Install from Git**), paste the address below, press **Review repository** and then **Install**. Hermes marks a plugin installed this way as unverified, because it has not been through the catalog review.
+
+   ```text
+   https://github.com/movenstad/hermes-homebridge
+   ```
+
+3. Add the login. Skip this step if the UI runs without authentication. Open **Settings > Advanced > Tools & Keys** and choose the **Custom** tab. Under **Add a custom key**, add these two, one at a time:
+
+   | Variable name | Value |
+   |---|---|
+   | `HOMEBRIDGE_USERNAME` | the Homebridge UI user |
+   | `HOMEBRIDGE_PASSWORD` | that user's password |
+
+   The **Set it up** button in the notification after the install opens the same page, but on the Tools tab. Homebridge is not listed there, so switch to **Custom**.
+4. Open **Settings > Advanced > Plugins > hermes-homebridge**, fill in **Homebridge UI URL**, for example `http://192.168.1.50:8581`, and press **Save settings**. Use the address that opens the Homebridge UI in your browser. The classic layout has both pages directly under **Settings**, without **Advanced**.
+5. Start a new chat and type `/homebridge`. You should see your accessories, one per line. Then ask for something, such as "Which lights are on?".
+
+### In a terminal
+
+Run these on the machine, or in the container, where Hermes runs. For a named Hermes profile, put `-p <profile>` right after `hermes` in every command.
+
+1. Install the plugin and turn it on:
 
    ```bash
    hermes plugins install movenstad/hermes-homebridge --enable
    ```
 
-   The installer asks for `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` and stores them in the `.env` of your Hermes profile, by default `~/.hermes/.env`. `hermes config env-path` prints the path (`hermes -p <profile> config env-path` for a named profile). If the UI runs without authentication, leave both empty.
-3. Point the plugin at your Homebridge UI. Without a URL it tries `http://homebridge.local:8581`. Use the IP address if `homebridge.local` does not resolve on the Hermes host:
+   The installer asks for `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` and stores them in the `.env` of your Hermes profile. Leave both empty if the UI runs without authentication. In a script, or anywhere else without an interactive terminal, it does not ask. Add the two lines to that file yourself then. `hermes config env-path` prints where it is.
+2. Set the address of your Homebridge UI:
 
    ```bash
    hermes config set plugins.entries.hermes-homebridge.settings.url http://192.168.1.50:8581
    ```
 
-4. Restart the gateway to load the plugin:
+3. Start a new chat (`/new` in a chat app) and type `/homebridge`. You should see your accessories, one per line.
 
-   ```bash
-   hermes gateway restart
-   ```
+A running gateway loads the plugin without a restart, and the installer then says "Gateway reloaded plugins". If you do not see that line and the chat does not know `/homebridge`, run `hermes gateway restart`.
 
-5. Type `/homebridge` in a chat. You should see your accessories, one per line.
+### If it does not work
 
-Restart the gateway after every plugin update too. It keeps the old plugin code loaded until it restarts, and a new chat is not enough.
+`/homebridge` says what is wrong. The usual causes:
 
-To see or change every setting later, run `hermes plugins config hermes-homebridge`, or open the plugin under Settings > Plugins in the Hermes desktop app.
+- **It cannot reach Homebridge.** Without a URL the plugin tries `http://homebridge.local:8581`, and many machines cannot look up `.local` names. Set the URL with the IP address of the Homebridge machine.
+- **The login fails.** Try the same user and password in the Homebridge UI. The user can't have 2FA set up.
+- **`/homebridge` works, but the agent has no Homebridge tools.** Start a new chat, since a chat keeps the tools it started with.
+- **The UI runs without authentication and nothing shows up.** Set the URL. The tools stay off until there is a login or a URL.
+
+### Updating and removing
+
+By default Hermes looks for plugin updates once a day and installs them. An update that adds tools or needs more access waits for you to run it. To update now, open the **...** menu in Hermes Market and choose **Update all**, or run:
+
+```bash
+hermes plugins update hermes-homebridge
+```
+
+A running gateway reloads the plugin here too. Start a new chat to use the new version.
+
+To remove the plugin, open it in Hermes Market and press **Uninstall**, or run `hermes plugins remove hermes-homebridge`. That also deletes its settings, including the lists of hidden and read-only accessories. The login stays in `.env` until you delete it there.
 
 ### HTTPS
 
 An `https://` URL is checked against the system's trusted certificates. The UI's built-in self-signed certificate (`ssl.selfSigned`) is not among them, so pick one of these:
 
-- Trust that certificate. Copy `ssl-certs/certificate.pem` from the Homebridge storage folder (`/var/lib/homebridge` for `hb-service` installs) to the Hermes host and point `ca_file` at it. The certificate only names `localhost` and `127.0.0.1` unless you add the Homebridge host's name or IP under the UI's `ssl.selfSignedHostnames`, so do that first.
+- Trust that certificate. Copy `ssl-certs/certificate.pem` from the Homebridge storage folder (with `hb-service` that is `/var/lib/homebridge` on Linux and `.homebridge` in the home folder on macOS and Windows) to the machine Hermes runs on, and point `ca_file` at it. The certificate only names `localhost` and `127.0.0.1` unless you add the Homebridge host's name or IP under the UI's `ssl.selfSignedHostnames`, so do that first.
 - Or skip the check with `verify_ssl` set to `false`. Traffic stays encrypted, but nothing proves it reaches your Homebridge.
+
+In the app these are **Trusted certificate file** and **Verify HTTPS certificate**, under Settings > Advanced > Plugins > hermes-homebridge. In a terminal:
 
 ```bash
 hermes config set plugins.entries.hermes-homebridge.settings.ca_file ~/homebridge-cert.pem
@@ -85,16 +132,20 @@ hermes config set plugins.entries.hermes-homebridge.settings.verify_ssl false
 
 ## Settings
 
-| Key under `plugins.entries.hermes-homebridge.settings` | Default | Meaning |
-|---|---|---|
-| `url` | empty | Homebridge UI address. Empty falls back to `HOMEBRIDGE_URL`, then `http://homebridge.local:8581`. |
-| `allow_unsecure_actions` | `false` | Allow unlocking, opening doors, garage doors and windows, and disarming. See Safety. |
-| `verify_ssl` | `true` | Check the certificate of an `https://` URL. |
-| `ca_file` | empty | PEM certificate to trust for an `https://` URL, such as the UI's self-signed one. |
-| `timeout_seconds` | `25` | Seconds to wait for the Homebridge UI to answer a request, from 3 to 100. A number below 3 counts as 3, one above 100 as 100. Listing can be slow with many child bridges. |
-| `accessory_denylist` | empty | Patterns for accessories hidden from Hermes. See Limiting what Hermes can see and change. |
-| `accessory_allowlist` | empty | When set, Hermes sees only accessories matching these patterns. |
-| `read_only_accessories` | empty | Patterns for accessories Hermes can read but never change. `*` makes everything read-only. |
+In the app, open Settings > Advanced > Plugins > hermes-homebridge. In a terminal, `hermes plugins config hermes-homebridge` shows every setting and lets you change it. `hermes config set` changes one, with `plugins.entries.hermes-homebridge.settings.` in front of the key.
+
+| Name in the app | Key | Default | Meaning |
+|---|---|---|---|
+| Homebridge UI URL | `url` | empty | Homebridge UI address. Empty falls back to `HOMEBRIDGE_URL`, then `http://homebridge.local:8581`. |
+| Allow unlock, open and disarm | `allow_unsecure_actions` | `false` | Allow unlocking, opening doors, garage doors and windows, and disarming. See Safety. |
+| Verify HTTPS certificate | `verify_ssl` | `true` | Check the certificate of an `https://` URL. |
+| Trusted certificate file | `ca_file` | empty | PEM certificate to trust for an `https://` URL, such as the UI's self-signed one. |
+| Request timeout (seconds) | `timeout_seconds` | `25` | Seconds to wait for the Homebridge UI to answer a request, from 3 to 100. A number below 3 counts as 3, one above 100 as 100. Listing can be slow with many child bridges. |
+| Hidden accessories | `accessory_denylist` | empty | Patterns for accessories hidden from Hermes. See Limiting what Hermes can see and change. |
+| Only these accessories | `accessory_allowlist` | empty | When set, Hermes sees only accessories matching these patterns. |
+| Read-only accessories | `read_only_accessories` | empty | Patterns for accessories Hermes can read but never change. `*` makes everything read-only. |
+
+The login is kept apart from the settings, in the `.env` of your Hermes profile. In the app that is Settings > Advanced > Tools & Keys > Custom.
 
 | Variable in your Hermes `.env` | Meaning |
 |---|---|
@@ -110,7 +161,7 @@ hermes config set plugins.entries.hermes-homebridge.settings.verify_ssl false
 
 Rooms come from the Accessories page of the Homebridge UI. The UI keeps a separate room layout for every UI user, so arrange the rooms while logged in as the user Hermes uses. Apple Home rooms are not visible to Homebridge and cannot be used.
 
-With rooms set up, every accessory gets a `room`, `hb_list_accessories` takes `room="Study"`, and room names work in name filters (`study lights`, or `hb_set` on `study lamp`). Accessories you have not placed show up in the default room, as in the UI. A layout with only the default room counts as no rooms. Without rooms the plugin works as before, except for `room:` entries in the three lists (see Limiting what Hermes can see and change).
+With rooms set up, every accessory gets a `room`, `hb_list_accessories` takes `room="Study"`, and room names work in name filters (`study lights`, or `hb_set` on `study lamp`). Accessories you have not placed show up in the default room, as in the UI. A layout with only the default room counts as no rooms. Without rooms everything else works the same, except for `room:` entries in the three lists (see Limiting what Hermes can see and change).
 
 ### Names
 
@@ -149,7 +200,7 @@ These are refused by default, in `hb_set_many` as well as `hb_set`:
 - opening a motorised door or window (accessory type Door or Window). Partly open counts as open, so any `TargetPosition` other than `0` is refused, also when the door is already further open.
 - disarming a security system
 
-The guard never stops locking, arming, closing a garage door or setting a door or window to `0`. One setting allows all of the above. If Hermes should open windows but never unlock a lock, turn it on and put the lock on the read-only list (see Limiting what Hermes can see and change):
+The guard never stops locking, arming, closing a garage door or setting a door or window to `0`. One setting allows all of the above: **Allow unlock, open and disarm** in the app, `allow_unsecure_actions` in a terminal. If Hermes should open windows but never unlock a lock, turn it on and put the lock on the read-only list (see Limiting what Hermes can see and change).
 
 ```bash
 hermes config set plugins.entries.hermes-homebridge.settings.allow_unsecure_actions true
@@ -167,13 +218,13 @@ Before anything is sent, every value is checked against what the accessory repor
 
 ## Limiting what Hermes can see and change
 
-Three optional lists choose which accessories Hermes can reach. All are empty by default, and then nothing changes.
+Three optional lists choose which accessories Hermes can reach. All are empty by default, and then Hermes can reach everything.
 
 | Setting | Effect |
 |---|---|
-| `accessory_denylist` | Hidden from Hermes. They are left out of every listing, and every tool refuses them before any request reaches the accessory. |
-| `accessory_allowlist` | When set, Hermes lists and reaches only these. An accessory added to Homebridge later stays out until you allow it. |
-| `read_only_accessories` | Hermes lists and reads these but never writes to them. A single `*` makes the whole plugin read-only. |
+| Hidden accessories (`accessory_denylist`) | Hidden from Hermes. They are left out of every listing, and every tool refuses them before any request reaches the accessory. |
+| Only these accessories (`accessory_allowlist`) | When set, Hermes lists and reaches only these. An accessory added to Homebridge later stays out until you allow it. |
+| Read-only accessories (`read_only_accessories`) | Hermes lists and reads these but never writes to them. A single `*` makes the whole plugin read-only. |
 
 The deny list always wins over the allow list. The read-only list applies to what is left, and it is checked before the unlock guard, so `allow_unsecure_actions` does not open a read-only lock.
 
@@ -183,12 +234,20 @@ Each entry is a pattern. Upper and lower case do not matter, and `*` and `?` wor
 - `type:Lock Mechanism` matches by accessory type. The type as the UI shows it and the HAP spelling (`LockMechanism`) both work, and so does `type:Garage*`.
 - Anything else matches any of an accessory's names (its name, the Apple Home name it reports back, the name set in the Homebridge UI) or its id from `hb_list_accessories`.
 
+In the app, write the list with square brackets and double quotes. The app refuses single quotes and an empty box, so write `[]` to clear a list:
+
+```json
+["type:Lock Mechanism", "room:Study"]
+```
+
+In a terminal, put double quotes around the whole list and single quotes around each pattern:
+
 ```bash
 hermes config set plugins.entries.hermes-homebridge.settings.accessory_denylist "['type:Lock Mechanism', 'room:Study']"
 hermes config set plugins.entries.hermes-homebridge.settings.read_only_accessories "['*']"
 ```
 
-Each command replaces the whole list. Without the brackets (`"type:Lock Mechanism, room:Study"`) the list works too, but Hermes warns that the setting should be a list, and a pattern cannot contain a comma.
+Each command replaces the whole list. `hermes config unset` with the same key clears it. Without the brackets (`"type:Lock Mechanism, room:Study"`) the list works too, but Hermes warns that the setting should be a list, and a pattern cannot contain a comma.
 
 Long lists are easier to read in `config.yaml`:
 
@@ -204,7 +263,7 @@ plugins:
           - "type:Thermostat"
 ```
 
-The lists also appear in the Hermes desktop plugin settings, as JSON boxes. Changes apply on the next tool call, without a gateway restart. A list that is not set, or set to an empty list or empty text, filters nothing. Anything else must be valid: an empty entry (a doubled or trailing comma), an entry that is not text, a `room:` or `type:` with nothing after it, or a value that is not a list or text stops every call with an error that names the setting. A broken allow list never turns into "allow everything". `/homebridge` follows the same lists and marks read-only accessories with `[read-only]`.
+Changes apply on the next tool call, without a restart. A list that is not set, or set to an empty list or empty text, filters nothing. Anything else must be valid: an empty entry (a doubled or trailing comma), an entry that is not text, a `room:` or `type:` with nothing after it, or a value that is not a list or text stops every call with an error that names the setting. A broken allow list never turns into "allow everything". `/homebridge` follows the same lists and marks read-only accessories with `[read-only]`.
 
 Things to know:
 
@@ -221,12 +280,23 @@ Things to know:
 
 ## What the plugin does on your system
 
-- **Network.** It talks only to the Homebridge UI address you set (`http://homebridge.local:8581` when none is set). It calls no other service, sends no telemetry and never checks for updates.
-- **Devices.** `hb_set` and `hb_set_many` change real devices: lights, locks, doors, garage doors, windows, blinds, heating. The plugin asks for no confirmation of its own, the agent decides. Use the unlock guard (see Safety) and the read-only list to limit that.
-- **Credentials.** Hermes stores `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` in the `.env` of your Hermes profile. The plugin reads them, and `HOMEBRIDGE_URL`, only through the secrets service of the Hermes plugin SDK, which knows which profile a call belongs to. The plugin has no fallback of its own. Hermes itself still reads the process environment in a single-profile setup, so variables set there keep working. If Hermes cannot read a secret, the call stops with an error.
-- **Login token.** The token from the Homebridge UI stays in the gateway's memory and is never written to disk. The plugin logs in again before it expires.
-- **Files.** It reads the certificate file named in `ca_file`, when that is set, and nothing else outside its own code. It writes no files and keeps no state.
-- **Processes.** It runs no shell commands and starts no background processes. It makes no request until a tool or `/homebridge` runs.
+**Network:**
+- It talks only to the Homebridge UI address you set (`http://homebridge.local:8581` when none is set). It calls no other service, sends no telemetry and never checks for updates. Hermes itself does that, see Updating and removing.
+
+**Devices:**
+- `hb_set` and `hb_set_many` change real devices: lights, locks, doors, garage doors, windows, blinds, heating. The plugin asks for no confirmation of its own, the agent decides. Use the unlock guard (see Safety) and the read-only list to limit that.
+
+**Credentials:**
+- Hermes stores `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` in the `.env` of your Hermes profile. The plugin reads them, and `HOMEBRIDGE_URL`, only through the secrets service of the Hermes plugin SDK, which knows which profile a call belongs to. The plugin has no fallback of its own. Hermes itself still reads the process environment in a single-profile setup, so variables set there keep working. If Hermes cannot read a secret, the call stops with an error.
+
+**Login token**:
+-  The token from the Homebridge UI stays in Hermes' memory and is never written to disk. The plugin logs in again before it expires.
+
+**Files:**
+- It reads the certificate file named in `ca_file`, when that is set, and nothing else outside its own code. It writes no files and keeps no state.
+
+**Processes:**
+- It runs no shell commands and starts no background processes. It makes no request until a tool or `/homebridge` runs.
 
 On an `http://` URL nothing is encrypted: the Homebridge UI password, the login token, accessory data and every command cross the network as plain text. That is the UI's default and fine on a home LAN you trust. Anywhere else (a shared network, a VPN you do not control, across the internet), use an `https://` URL (see HTTPS).
 
