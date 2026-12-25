@@ -70,7 +70,7 @@ The plugin runs where Hermes runs. If your app is connected to Hermes on another
    | `HOMEBRIDGE_PASSWORD` | that user's password |
 
    The **Set it up** button in the notification after the install opens the same page, but on the Tools tab. Homebridge is not listed there, so switch to **Custom**.
-4. Open **Settings > Plugins > hermes-homebridge**, fill in **Homebridge UI URL**, for example `http://192.168.1.50:8581`, and press **Save settings**. Use the address that opens the Homebridge UI in your browser.
+4. Open **Settings > Advanced > Plugins > hermes-homebridge**, fill in **Homebridge UI URL**, for example `http://192.168.1.50:8581`, and press **Save settings**. Use the address that opens the Homebridge UI in your browser. The classic layout has both pages directly under **Settings**, without **Advanced**.
 5. Start a new chat and type `/homebridge`. You should see your accessories, one per line. Then ask for something, such as "Which lights are on?".
 
 ### In a terminal
@@ -122,7 +122,7 @@ An `https://` URL is checked against the system's trusted certificates. The UI's
 - Trust that certificate. Copy `ssl-certs/certificate.pem` from the Homebridge storage folder (with `hb-service` that is `/var/lib/homebridge` on Linux and `.homebridge` in the home folder on macOS and Windows) to the machine Hermes runs on, and point `ca_file` at it. The certificate only names `localhost` and `127.0.0.1` unless you add the Homebridge host's name or IP under the UI's `ssl.selfSignedHostnames`, so do that first.
 - Or skip the check with `verify_ssl` set to `false`. Traffic stays encrypted, but nothing proves it reaches your Homebridge.
 
-In the app these are **Trusted certificate file** and **Verify HTTPS certificate**, under Settings > Plugins > hermes-homebridge. In a terminal:
+In the app these are **Trusted certificate file** and **Verify HTTPS certificate**, under Settings > Advanced > Plugins > hermes-homebridge. In a terminal:
 
 ```bash
 hermes config set plugins.entries.hermes-homebridge.settings.ca_file ~/homebridge-cert.pem
@@ -132,7 +132,7 @@ hermes config set plugins.entries.hermes-homebridge.settings.verify_ssl false
 
 ## Settings
 
-In the app, open Settings > Plugins > hermes-homebridge. In a terminal, `hermes plugins config hermes-homebridge` shows every setting and lets you change it. `hermes config set` changes one, with `plugins.entries.hermes-homebridge.settings.` in front of the key.
+In the app, open Settings > Advanced > Plugins > hermes-homebridge. In a terminal, `hermes plugins config hermes-homebridge` shows every setting and lets you change it. `hermes config set` changes one, with `plugins.entries.hermes-homebridge.settings.` in front of the key.
 
 | Name in the app | Key | Default | Meaning |
 |---|---|---|---|
@@ -145,7 +145,7 @@ In the app, open Settings > Plugins > hermes-homebridge. In a terminal, `hermes 
 | Only these accessories | `accessory_allowlist` | empty | When set, Hermes sees only accessories matching these patterns. |
 | Read-only accessories | `read_only_accessories` | empty | Patterns for accessories Hermes can read but never change. `*` makes everything read-only. |
 
-The login is kept apart from the settings, in the `.env` of your Hermes profile. In the app that is Settings > Tools & Keys > Custom.
+The login is kept apart from the settings, in the `.env` of your Hermes profile. In the app that is Settings > Advanced > Tools & Keys > Custom.
 
 | Variable in your Hermes `.env` | Meaning |
 |---|---|
