@@ -19,7 +19,7 @@ from typing import Any
 from .accessory import NOT_RESPONDING_NOTE, Accessory, normalize
 from .accessory_filter import READ_ONLY
 from .client import MAY_HAVE_CHANGED, HomebridgeClient, HomebridgeError, UnconfirmedWrite
-from .settings import set_hint
+from .settings import list_hint, set_hint
 
 logger = logging.getLogger(__name__)
 
@@ -235,7 +235,7 @@ def write_and_read_back(
         return {
             "error": f"Refused: '{acc.name}' is read-only. It matches '{acc.read_only_pattern}' in "
                      f"{READ_ONLY}, so Hermes can read it but never change it. This is the user's "
-                     f"setting. They can change it with: {set_hint(READ_ONLY)}",
+                     f"setting. They can change it by setting the whole list again: {list_hint(READ_ONLY)}",
             "blocked": True,
             "read_only": True,
         }, acc
