@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING, Optional
 
-from .settings import CONFIG_PATH, SettingsError, set_hint
+from .settings import CONFIG_PATH, SettingsError, list_hint
 
 if TYPE_CHECKING:
     from .accessory import Accessory
@@ -143,8 +143,7 @@ class AccessoryFilter:
                 continue
             raise SettingsError(
                 f"'{p.text}' in {CONFIG_PATH}.{p.setting} {why} Nothing is shown or changed until "
-                f"this is fixed. To set the whole list again: {set_hint(p.setting)} "
-                f"\"<pattern>, <pattern>\""
+                f"this is fixed. To set the whole list again: {list_hint(p.setting)}"
             )
 
     def hidden(self, acc: "Accessory") -> Optional[Verdict]:

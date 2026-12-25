@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import copy
 import importlib.util
 import json
@@ -1251,6 +1252,29 @@ def test_comma_separated_string_works_like_a_list(hb):
     ctx.config["accessory_denylist"] = " front door, kitchen lamp "  # from hermes config set
     out = call(ctx, "hb_list_accessories")
     assert out["hidden_by_filter"] == 2 and "Kitchen Lamp" not in names(out)
+
+
+def test_commands_for_the_filter_lists_store_a_list(hb):
+    """``hermes config set`` keeps a value without brackets as text, and Hermes then warns."""
+    _, ctx = hb
+    command = re.compile(r"hermes config set plugins\.entries\.hermes-homebridge\.settings\."
+                         r"(accessory_denylist|accessory_allowlist|read_only_accessories)(?: \"(.*?)\")?")
+    texts = [(ROOT / "README.md").read_text(encoding="utf-8")]
+    for key, value in [
+        ("accessory_denylist", ["type:Lock*"]),  # hidden
+        ("accessory_allowlist", ["*lamp*"]),  # not on the allow list
+        ("read_only_accessories", ["type:Lock*"]),  # read-only
+        ("accessory_denylist", ["rooms:Study"]),  # protects nothing
+        ("accessory_denylist", 5),  # not a list
+    ]:
+        ctx.config[key] = value
+        texts.append(call(ctx, "hb_set", accessory="Front Door", characteristic="LockTargetState", value=1)["error"])
+        del ctx.config[key]
+    for text in texts:
+        commands = command.findall(text)
+        assert commands, text
+        for _, value in commands:
+            assert isinstance(ast.literal_eval(value), list), text
 
 
 def test_hidden_accessory_is_refused_without_a_request(hb):

@@ -22,6 +22,11 @@ def set_hint(key: str) -> str:
     return f"hermes config set {CONFIG_PATH}.{key}"
 
 
+def list_hint(key: str) -> str:
+    """The same for a list setting. Without the brackets Hermes stores text, and warns about it."""
+    return f"{set_hint(key)} \"['<pattern>', '<pattern>']\""
+
+
 # Where the login goes, for error messages. Names no path: it differs per profile and Hermes home.
 ENV_HINT = (
     "in the .env file of the Hermes profile in use. `hermes config env-path` prints its path "
@@ -115,8 +120,8 @@ class Settings:
         return os.path.expanduser(value) if value else ""
 
     def list_setting(self, key: str) -> list[str]:
-        """A list setting, such as the accessory filter's. ``hermes config set`` stores a
-        string, so a string is split on commas; a YAML list stays as it is. Entries are
+        """A list setting, such as the accessory filter's. ``hermes config set`` stores a value
+        without brackets as a string, so a string is split on commas. Entries are
         trimmed. Not set, an empty list or an empty string is an empty list. Anything else
         that gives no usable pattern stops the call: an allow list that silently became empty
         would let everything through."""
@@ -126,8 +131,7 @@ class Settings:
         if not isinstance(value, list):
             raise SettingsError(
                 f"{CONFIG_PATH}.{key} is a {type(value).__name__}, not a list of patterns. Nothing "
-                f"is done until it is fixed. Set it as a YAML list, or comma-separated with: "
-                f"{set_hint(key)} \"<pattern>, <pattern>\""
+                f"is done until it is fixed: {list_hint(key)}"
             )
         entries = [v.strip() if isinstance(v, str) else "" for v in value]
         if not all(entries):

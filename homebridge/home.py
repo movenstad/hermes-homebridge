@@ -15,7 +15,7 @@ from typing import Any, Optional
 from .accessory import Accessory
 from .accessory_filter import ALLOW, DENY, NO_ROOMS, READ_ONLY, AccessoryFilter
 from .client import HomebridgeClient, HomebridgeError
-from .settings import CONFIG_PATH, set_hint
+from .settings import CONFIG_PATH, list_hint
 
 logger = logging.getLogger(__name__)
 
@@ -245,7 +245,8 @@ class Home:
         raise ToolError({
             "error": f"'{asked}' is excluded by the accessory filter: {'; '.join(reasons)}. This is "
                      f"the user's setting, not a fault. Do not look for it under another name. "
-                     f"The user can change it with: " + " or ".join(set_hint(s) for s in sorted(settings)),
+                     f"The user can change it by setting the whole list again: "
+                     + " or ".join(list_hint(s) for s in sorted(settings)),
         })
 
     def select(self, room: str = "", query: str = "") -> list[Accessory]:

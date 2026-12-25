@@ -184,12 +184,13 @@ Each entry is a pattern. Upper and lower case do not matter, and `*` and `?` wor
 - Anything else matches any of an accessory's names (its name, the Apple Home name it reports back, the name set in the Homebridge UI) or its id from `hb_list_accessories`.
 
 ```bash
-# comma-separated from the command line
-hermes config set plugins.entries.hermes-homebridge.settings.accessory_denylist "type:Lock Mechanism, room:Study"
-hermes config set plugins.entries.hermes-homebridge.settings.read_only_accessories "*"
+hermes config set plugins.entries.hermes-homebridge.settings.accessory_denylist "['type:Lock Mechanism', 'room:Study']"
+hermes config set plugins.entries.hermes-homebridge.settings.read_only_accessories "['*']"
 ```
 
-Or as YAML lists in `config.yaml`. They are easier to read for long lists, and a comma inside a YAML list entry is kept, so a pattern can contain one:
+Each command replaces the whole list. Without the brackets (`"type:Lock Mechanism, room:Study"`) the list works too, but Hermes warns that the setting should be a list, and a pattern cannot contain a comma.
+
+Long lists are easier to read in `config.yaml`:
 
 ```yaml
 plugins:
