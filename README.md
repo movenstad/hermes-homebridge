@@ -62,7 +62,7 @@ The plugin runs where Hermes runs. If your app is connected to Hermes on another
    https://github.com/movenstad/hermes-homebridge
    ```
 
-3. Add the login. Skip this step if the UI runs without authentication. Open **Settings > Tools & Keys** and choose the **Custom** tab. Under **Add a custom key**, add these two, one at a time:
+3. Add the login. Skip this step if the UI runs without authentication. Open **Settings > Advanced > Tools & Keys** and choose the **Custom** tab. Under **Add a custom key**, add these two, one at a time:
 
    | Variable name | Value |
    |---|---|
@@ -280,12 +280,23 @@ Things to know:
 
 ## What the plugin does on your system
 
-- **Network.** It talks only to the Homebridge UI address you set (`http://homebridge.local:8581` when none is set). It calls no other service, sends no telemetry and never checks for updates. Hermes itself does that, see Updating and removing.
-- **Devices.** `hb_set` and `hb_set_many` change real devices: lights, locks, doors, garage doors, windows, blinds, heating. The plugin asks for no confirmation of its own, the agent decides. Use the unlock guard (see Safety) and the read-only list to limit that.
-- **Credentials.** Hermes stores `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` in the `.env` of your Hermes profile. The plugin reads them, and `HOMEBRIDGE_URL`, only through the secrets service of the Hermes plugin SDK, which knows which profile a call belongs to. The plugin has no fallback of its own. Hermes itself still reads the process environment in a single-profile setup, so variables set there keep working. If Hermes cannot read a secret, the call stops with an error.
-- **Login token.** The token from the Homebridge UI stays in Hermes' memory and is never written to disk. The plugin logs in again before it expires.
-- **Files.** It reads the certificate file named in `ca_file`, when that is set, and nothing else outside its own code. It writes no files and keeps no state.
-- **Processes.** It runs no shell commands and starts no background processes. It makes no request until a tool or `/homebridge` runs.
+**Network:**
+- It talks only to the Homebridge UI address you set (`http://homebridge.local:8581` when none is set). It calls no other service, sends no telemetry and never checks for updates. Hermes itself does that, see Updating and removing.
+
+**Devices:**
+- `hb_set` and `hb_set_many` change real devices: lights, locks, doors, garage doors, windows, blinds, heating. The plugin asks for no confirmation of its own, the agent decides. Use the unlock guard (see Safety) and the read-only list to limit that.
+
+**Credentials:**
+- Hermes stores `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` in the `.env` of your Hermes profile. The plugin reads them, and `HOMEBRIDGE_URL`, only through the secrets service of the Hermes plugin SDK, which knows which profile a call belongs to. The plugin has no fallback of its own. Hermes itself still reads the process environment in a single-profile setup, so variables set there keep working. If Hermes cannot read a secret, the call stops with an error.
+
+**Login token**:
+-  The token from the Homebridge UI stays in Hermes' memory and is never written to disk. The plugin logs in again before it expires.
+
+**Files:**
+- It reads the certificate file named in `ca_file`, when that is set, and nothing else outside its own code. It writes no files and keeps no state.
+
+**Processes:**
+- It runs no shell commands and starts no background processes. It makes no request until a tool or `/homebridge` runs.
 
 On an `http://` URL nothing is encrypted: the Homebridge UI password, the login token, accessory data and every command cross the network as plain text. That is the UI's default and fine on a home LAN you trust. Anywhere else (a shared network, a VPN you do not control, across the internet), use an `https://` URL (see HTTPS).
 
