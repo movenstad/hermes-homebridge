@@ -60,8 +60,9 @@ pytest on Python 3.11 to 3.14, then validate and doctor, all against the hermes-
   for `fix`.
 - Update `README.md`, the skill and `docs/PLAN.md` in the same PR as the behaviour they describe.
 - PR body: what changes, then how it was verified. Say plainly what was not tested live.
-- After a code change, an installed plugin only picks it up after a gateway restart. A new
-  chat session is not enough.
+- An installed plugin picks up a code change with `hermes plugins update hermes-homebridge`. A
+  running gateway reloads it, and new chats use the new code. A chat that is already open keeps
+  the old tools.
 
 ## No personal data
 
