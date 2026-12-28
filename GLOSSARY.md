@@ -16,8 +16,9 @@ Answers always carry the current id.
 **Characteristic**: one value of an accessory, by its HAP type name, such as `On`,
 `Brightness` or `LockTargetState`.
 
-**Home**: the accessories as one tool call sees them, with their rooms. Read once per call.
-Finding one accessory by name and selecting several by room or query both happen here. The
+**Home**: the accessories as one tool call sees them, with their rooms. Read once per call, and
+twice more before a call that writes, for the approval. Finding one accessory by name and
+selecting several by room or query both happen here. The
 `Home` class in `homebridge/home.py`.
 
 **Room**: a room from the Homebridge UI layout of the UI user Hermes logs in as. Apple Home
@@ -69,6 +70,13 @@ _Avoid_: bulk, group, scene (a scene is a saved, named batch).
 **Guard**: the refusal to unlock, open or disarm unless the user turned on
 `allow_unsecure_actions`. Opening means opening a garage door, or setting a Door or Window to
 any position other than 0. Blinds and valves are not guarded. Part of every write.
+
+**Approval**: the user's yes to a tool call that writes, given to Hermes before the tool runs.
+Hermes asks with a **card**, which lists the changes. The plugin only says what the card shows and
+what an answer covers (`homebridge/approval.py`). A session or always answer covers the same
+changes in the same order and nothing else. Not the Guard: the guard refuses without asking, and an
+approval does not get past it.
+_Avoid_: confirmation (that is asking in the chat).
 
 **Accessory filter**: the user's three lists of patterns (`accessory_denylist`,
 `accessory_allowlist`, `read_only_accessories`), built from the settings for each call. `Home`

@@ -144,7 +144,7 @@ class Settings:
 
     @property
     def timeout(self) -> float:
-        """Seconds, kept between 3 and 100. A batch starts no new write after 300 seconds
+        """Seconds, kept between 3 and 100. A batch starts no new write after 260 seconds
         (batch.py) and Hermes ends a tool call after 420, so the last write has to fit between."""
         value = self._config("timeout_seconds", 25)
         if isinstance(value, str) and not value.strip():

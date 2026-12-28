@@ -19,15 +19,16 @@ and `pydantic`, which Hermes ships, Python standard library only.
 | `homebridge/home.py` | `Home`: one call's accessories and rooms, with the filter applied; `find` one by name, `select` by room or query |
 | `homebridge/write.py` | `write()`: the only PUT, with name matching, coercion, checks against the characteristic's limits, the guard and the read-back; `describe()`, the fields every change result shares |
 | `homebridge/batch.py` | `write_batch()`: several changes in one call, names resolved first, one `write()` each |
-| `homebridge/tools.py` | `plugin`: the tools with the text the model sees, `/homebridge` and the skill; one error path for all tools |
-| `plugin.yaml` | Manifest: version, tools, env, settings schema |
+| `homebridge/approval.py` | What Hermes asks the user before a tool that writes: ids in place of names, the text on the card, what an answer covers, the 20 second limit. No writes |
+| `homebridge/tools.py` | `plugin`: the tools with the text the model sees, the two approval hooks, `/homebridge` and the skill; one error path for all tools |
+| `plugin.yaml` | Manifest: version, tools, hooks, env, settings schema |
 | `skills/homebridge/SKILL.md` | How the agent should use the tools, characteristic values |
 | `tests/fake_homebridge.py` | Fake Homebridge UI API, mirrors homebridge-config-ui-x 5.29; `upgrade()` switches to the ids and the `status` per characteristic of 5.31 |
 | `tests/test_plugin.py` | Behaviour tests against the fake |
 | `tests/tls/` | Throwaway self-signed certificate for `localhost`, tests only |
 | `assets/banner.jpg` | 1200x600 banner for the README and the catalog card |
 | `docs/PLAN.md` | Roadmap |
-| `GLOSSARY.md` | The words this project uses (accessory, home, room, write, guard) |
+| `GLOSSARY.md` | The words this project uses (accessory, home, room, write, guard, approval) |
 
 Hermes needs `plugin.yaml` and `__init__.py` at the root. All other plugin code goes in
 `homebridge/`.
@@ -43,7 +44,8 @@ hermes plugins doctor . --ci
 The tests import `hermes_sdk` from a hermes-agent checkout, 1.1.0 or newer. It does not have to
 be installed for them. Without a hermes CLI, run the last two from a throwaway hermes-agent
 checkout with a temporary `HERMES_HOME`. Run them whenever `plugin.yaml` or a declaration in
-`homebridge/tools.py` changes. `hermes plugins manifest .` updates `provides_tools`. The PyPI release of
+`homebridge/tools.py` changes. `hermes plugins manifest .` updates `provides_tools` and
+`provides_hooks`. The PyPI release of
 hermes-agent has no `hermes_sdk` yet. Install a checkout with `uv sync --frozen` on
 Python 3.14: its dependencies are pinned for 3.14 only, and a plain `pip install` from git
 can fail to resolve them.
@@ -78,6 +80,13 @@ say what kind of setup it was (Homebridge and UI versions, plugin type), not who
 
 ## Rules for the code
 
+- Every tool that writes goes through the approval: add it to `WRITING_TOOLS` in `approval.py` and
+  put every change it makes on the card. A new tool fails
+  `test_every_tool_only_reads_or_asks_first` until that is decided. A change the card marks as
+  refused is not sent by that call, whatever changes in between (`shown_refused()`). The two hooks
+  run for every tool call in Hermes, so they return at once for other tools and never raise, and a
+  lookup gives up after 20 seconds. A hook that takes 30 seconds (the default of
+  `plugins.hook_callback_timeout`) makes Hermes block every tool for a minute.
 - Ground every assumption about Homebridge in source: homebridge-config-ui-x, hap-client and
   HAP-NodeJS at the versions in the README. Note the file in a comment or the PR when it
   matters. Do not guess value meanings; HAP-NodeJS `CharacteristicDefinitions.ts` has them.

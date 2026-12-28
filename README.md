@@ -10,7 +10,7 @@ No extra Python packages: only the standard library and what Hermes ships.
 
 ## What you can do
 
-Ask in plain words. The agent finds the accessory, checks what it can set and reports what Homebridge says back.
+Ask in plain words. The agent finds the accessory and checks what it can set, Hermes asks you before anything changes, and the agent reports what Homebridge says back.
 
 | You say | What the agent does |
 |---|---|
@@ -18,7 +18,7 @@ Ask in plain words. The agent finds the accessory, checks what it can set and re
 | "Dim the Living Room Lamp to 30%" | Sets `Brightness` with `hb_set` |
 | "Turn off the lights in the Study" | Lists the room, picks the lights and switches them with one `hb_set_many` call |
 | "Is the front door locked?" | Reads the lock live with `hb_get_accessory` |
-| "Turn off the Study lights every night at 23:00" | Creates a scheduled job that can use the Homebridge tools, once you approve it |
+| "Turn off the Study lights every night at 23:00" | Switches them off once, so you can answer "always" to exactly that change, then creates a scheduled job that repeats it. See [Scheduled jobs](#scheduled-jobs) |
 | "Switch the Den TV to HDMI 2" | Reads the TV's inputs, then sets `ActiveIdentifier` |
 
 What the plugin adds to Hermes:
@@ -29,6 +29,7 @@ What the plugin adds to Hermes:
 | Tool | `hb_get_accessory` | Reads one accessory live, with min, max, step and valid values. For a TV, also its inputs and speaker. |
 | Tool | `hb_set` | Sets one characteristic (`On`, `Brightness`, `TargetTemperature`, ...). Takes a name or an id. |
 | Tool | `hb_set_many` | Makes up to 20 changes in one call, such as every light in a room, with one result per change. |
+| Hook | `pre_tool_call` | Has Hermes ask you before `hb_set` or `hb_set_many` changes anything. See [Safety](#safety). |
 | Command | `/homebridge [filter]` | Quick status list in chat, grouped by room, without a model call. The filter is words from a name, type, room or bridge. |
 | Skill | `hermes-homebridge:homebridge` | Characteristic names and values for lights, climate, blinds, locks, valves and TVs, checked against HAP-NodeJS, so the agent does not guess. |
 
@@ -182,16 +183,55 @@ An input is only folded while its Television is listed, in any room. If the acce
 
 `hb_set_many` takes a list of changes, each an accessory, a characteristic and a value. For "turn off the study lights" the agent lists the room, picks the lights and sends them in one call. The tool never picks accessories by room on its own, so an outlet or a fan in the same room is only switched when it is on the list.
 
-- Every name is checked first. If one matches nothing or several accessories, nothing is written.
+- Every name is checked first. If one matches nothing or several accessories, nothing is written and you are not asked.
+- Hermes asks you once, for the whole list (see Safety).
 - Then the changes run one after another, in the order given. Each one gets its own result (`done`, `failed`, `unconfirmed`, `blocked`, `skipped_fault` or `not_started`), and one failure does not stop the rest. `failed` means refused or never sent, or that the device reports a fault after the write. `unconfirmed` means it may have been sent, but no clear answer came back (see Limits). `differs: true` means Homebridge shows another value than the requested one after the write, so the agent should not report it as done. `hb_set` uses the same flag.
 - An accessory that reports a fault is skipped, since the write would likely not take effect.
-- At most 20 changes per call. Each write makes the Homebridge UI reload every accessory, so the tool starts no new write once the call has run for 300 seconds and reports the rest as `not_started`. With the 100 second limit on `timeout_seconds`, that normally leaves room for the last write inside Hermes' default 420 second limit for a tool call.
+- At most 20 changes per call. Each write makes the Homebridge UI reload every accessory, so the tool starts no new write once it has run for 260 seconds and reports the rest as `not_started`. With the 100 second limit on `timeout_seconds`, that normally leaves room for the last write inside Hermes' default 420 second limit for a tool call. The time you take to answer the card does not count.
 
 ### What the tools leave out
 
 The tools leave out HAP plumbing: services the Homebridge UI hides too (Protocol Information, camera stream management and the like), binary `tlv8` characteristics such as the adaptive lighting transition setup, and homebridge-hue's `Resource` and `BrightnessChange`. `hb_get_accessory` still shows the last two. `StatusFault` 1 and a sensor's `StatusActive` false (the sensor reports it is not working) turn into a `fault: true` flag (`[fault, values may be stale]` in `/homebridge`) instead of a value on every row. `hb_get_accessory` still shows both values, and its `fault_note` says which one tripped.
 
 ## Safety
+
+### Hermes asks before each change
+
+Before `hb_set` or `hb_set_many` changes anything, Hermes shows you a card with the accessories and the new values. Nothing is sent until you approve it. If you say no, do not answer in time, or nobody is there to answer, nothing is sent. The Hermes settings further down can turn this off. Listing and reading never ask.
+
+A list of changes gets one card. Changes with the same value share a line:
+
+```text
+Set On to off: Living Room Lamp, Kitchen Lamp
+Set TargetPosition to 40: Study Blind
+```
+
+- `Will be refused, set ...` marks a change the plugin will not make, such as opening a window while that is not allowed. It stays refused for that call, also if you change the setting while the card is open. The other changes on the card still run.
+- A list skips an accessory that reports a fault, and the card does not say so. The result does. If nothing in the list would be sent, there is no card.
+- `Unlock, open or disarm, set ...` marks a change that needs `allow_unsecure_actions`, when you have turned that on.
+- When two accessories have the same name, the room and the start of the id follow it: `Living Room Lamp (Lounge, 41ccfebc)`.
+- The write goes to the accessory on the card, also if something is renamed while the card is open.
+- The whole text has to fit in 300 characters, because chat apps cut off longer ones. The agent has to split a longer list into several cards. With short names, about 19 lamps fit on one. The classic terminal chat shows at most 10 rows of the text, and says so when it cuts the rest.
+
+You can approve a change once, for the session, or always. A session or always answer covers exactly what the card showed: the same accessories, the same values, in the same order. Approving 30 percent on a blind does not approve 100 percent. Hermes keeps an always answer as a `plugin_rule:` line under `command_allowlist` in `config.yaml`. The line does not say which change it is for. Remove it and Hermes asks again.
+
+Some Hermes settings skip the card. They apply to every tool, and the plugin cannot see them:
+
+- Approval mode `off` (`approvals.mode`). `manual` and `smart` both still ask.
+- YOLO mode: `/yolo` for one chat, or `hermes --yolo` and `HERMES_YOLO_MODE` for everything that Hermes process runs
+- `hermes -z`, which approves everything by itself
+- `approvals.cron_mode`, `approvals.single_query_mode` and `approvals.unattended_mode` set to `approve`, for scheduled jobs, `hermes chat -q`, and webhooks and other turns that no person started
+- `delegation.subagent_auto_approve` set to `true`, for subagents
+
+The unlock guard, the value checks and the lists of hidden and read-only accessories below still apply then, and after every approval too.
+
+### Scheduled jobs
+
+Nobody can answer a card while a scheduled job runs, so a job can only make changes you have already answered always to. To set one up, let the agent make the exact change once in the chat, answer always, and then have it create the job. The device changes at that moment too. A job that makes several changes has to send the same list in the same order. A job that only reads needs no approval.
+
+If the job later sends another value or another accessory, or the accessory gets a new id because it was paired again, Hermes blocks the change and nothing happens. Approve the new change in the chat to fix it.
+
+### What is refused
 
 These are refused by default, in `hb_set_many` as well as `hb_set`:
 
@@ -206,7 +246,7 @@ The guard never stops locking, arming, closing a garage door or setting a door o
 hermes config set plugins.entries.hermes-homebridge.settings.allow_unsecure_actions true
 ```
 
-The guard goes by the accessory type and characteristic that Homebridge reports. It does not cover:
+The guard goes by the accessory type and characteristic that Homebridge reports. Hermes asks before these too, but the guard does not refuse them:
 
 - Valves. Setting `Active` to `1` opens one, irrigation included.
 - Blinds, curtains and shutters (type Window Covering).
@@ -284,7 +324,7 @@ Things to know:
 - It talks only to the Homebridge UI address you set (`http://homebridge.local:8581` when none is set). It calls no other service, sends no telemetry and never checks for updates. Hermes itself does that, see Updating and removing.
 
 **Devices:**
-- `hb_set` and `hb_set_many` change real devices: lights, locks, doors, garage doors, windows, blinds, heating. The plugin asks for no confirmation of its own, the agent decides. Use the unlock guard (see Safety) and the read-only list to limit that.
+- `hb_set` and `hb_set_many` change real devices: lights, locks, doors, garage doors, windows, blinds, valves, heating. Hermes asks you before each call, unless you answered always to that exact change or turned the question off in Hermes (see Safety). The unlock guard and the read-only list limit what can be approved at all.
 
 **Credentials:**
 - Hermes stores `HOMEBRIDGE_USERNAME` and `HOMEBRIDGE_PASSWORD` in the `.env` of your Hermes profile. The plugin reads them, and `HOMEBRIDGE_URL`, only through the secrets service of the Hermes plugin SDK, which knows which profile a call belongs to. The plugin has no fallback of its own. Hermes itself still reads the process environment in a single-profile setup, so variables set there keep working. If Hermes cannot read a secret, the call stops with an error.
@@ -296,7 +336,8 @@ Things to know:
 - It reads the certificate file named in `ca_file`, when that is set, and nothing else outside its own code. It writes no files and keeps no state.
 
 **Processes:**
-- It runs no shell commands and starts no background processes. It makes no request until a tool or `/homebridge` runs.
+- It runs no shell commands and starts no background processes. It makes no request until the agent calls one of its tools or you type `/homebridge`. Before `hb_set` and `hb_set_many` it looks up the accessories to show you what will change, also when you then say no.
+- Hermes tells the plugin about every tool call, as it does with any plugin that uses this hook. The plugin looks at the tool's name and ignores all but its own two that write.
 
 On an `http://` URL nothing is encrypted: the Homebridge UI password, the login token, accessory data and every command cross the network as plain text. That is the UI's default and fine on a home LAN you trust. Anywhere else (a shared network, a VPN you do not control, across the internet), use an `https://` URL (see HTTPS).
 
@@ -310,6 +351,7 @@ The plugin also guards the connection on its own:
 ## Limits
 
 - When Homebridge is stopped, restarting or unreachable from the UI, the UI answers with an empty accessory list and no reason. Every tool and `/homebridge` then say so, and nothing is written. Check in the UI that Homebridge is running, and open its Accessories page. After six failed reads in a row the UI forgets the bridge, and opening that page makes it search again. Restarting Homebridge from the UI does too. Then try again. The UI's log may show why, but by default it leaves out most connection problems.
+- Before a change, Homebridge has 20 seconds to log Hermes in, list its accessories and send the rooms. If that takes longer, nothing is written and the answer says so. A home that is always that slow can be read but not changed. The reason is a limit in Hermes: a plugin that takes 30 seconds at this point (the default of `plugins.hook_callback_timeout`) makes it block every tool for a minute. Do not set that below 20.
 - HAP accessories only. Matter-only accessories are not in the REST API's control path.
 - No push events yet. Hermes reads state when asked, or on a cron schedule.
 - HomeKit's "No Response" only shows when one accessory is read or written, and only with Homebridge UI 5.30.0 or newer. `hb_get_accessory`, `hb_set` and `hb_set_many` then name the characteristics that did not answer in `not_responding`. The values shown for them are not current: they are old, or a HomeKit default such as 0 or `false`. The UI's accessory list does not say what did not answer, so `hb_list_accessories` and `/homebridge` can show such a value without a warning. Read the one accessory when it matters.

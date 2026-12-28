@@ -4,8 +4,9 @@ A tool's docstring and field descriptions are the text the model sees. Hermes ch
 against the signature and refuses what does not fit before the tool runs.
 
 Each tool picks accessories through a ``Home`` and writes through ``write()`` (one change) or
-``write_batch()`` (several, each through ``write()``). Errors take one path: ``_answer`` turns
-every exception into ``{"error": ...}``, so nothing raises into the agent loop.
+``write_batch()`` (several, each through ``write()``). Before a tool that writes, Hermes asks the
+user: ``pin_accessories()`` and ``ask_first()`` say what (``approval.py``). Errors take one path:
+``_error`` turns every exception into ``{"error": ...}``, so nothing raises into the agent loop.
 """
 
 from __future__ import annotations
@@ -15,11 +16,14 @@ import logging
 from functools import wraps
 from typing import Annotated, Any, Callable
 
-from hermes_sdk import CommandContext, Plugin, Services, ToolCall, ToolParams
+from hermes_sdk import CommandContext, HookContext, Plugin, Services, ToolCall, ToolParams
+from hermes_sdk import tool as tool_events
+from hermes_sdk.hooks import ModifyArgs, RequestApproval, ToolBlock, ToolProposed
 from pydantic import Field
 
 from .accessory_filter import ALLOW, DENY, NO_ROOMS, AccessoryFilter
-from .batch import MAX_CHANGES, write_batch
+from .approval import WRITING_TOOLS, decide, in_time, pinned, shown_refused
+from .batch import MAX_CHANGES, resolve_one, write_batch
 from .client import HomebridgeError, connect
 from .home import Home, NothingReturned, ToolError
 from .settings import CONFIG_PATH, ENV_HINT, Settings, SettingsError, is_configured
@@ -44,21 +48,28 @@ FILTERED_NOTE = (
 )
 
 
+def _json(payload: dict) -> str:
+    return json.dumps(payload, ensure_ascii=False, default=str)
+
+
+def _error(exc: Exception, where: str) -> dict:
+    """The answer for a call that raised. Only problems nobody planned for are logged."""
+    if isinstance(exc, ToolError):
+        return exc.payload
+    if not isinstance(exc, (HomebridgeError, SettingsError)):
+        logger.error("%s failed", where, exc_info=exc)
+    return {"error": str(exc)}
+
+
 def _answer(fn: Callable[..., dict]) -> Callable[..., str]:
     """Wrap a tool body: a dict or any error goes out as a JSON string, never as an exception."""
 
     @wraps(fn)
     def tool(ctx: ToolCall, **args) -> str:
         try:
-            payload = fn(ctx, **args)
-        except ToolError as exc:
-            payload = exc.payload
-        except (HomebridgeError, SettingsError) as exc:
-            payload = {"error": str(exc)}
+            return _json(fn(ctx, **args))
         except Exception as exc:  # never raise into the agent loop
-            logger.exception("%s failed", fn.__name__)
-            payload = {"error": str(exc)}
-        return json.dumps(payload, ensure_ascii=False, default=str)
+            return _json(_error(exc, fn.__name__))
 
     return tool
 
@@ -182,19 +193,17 @@ def hb_set(
     1 lock/0 unlock, TargetDoorState 1 close/0 open. Call once per characteristic; for
     several changes at once (a room's lights) use hb_set_many. Unlocking, opening doors,
     garage doors or windows, and disarming alarms are blocked unless the user allowed them.
-    Read-only accessories are always blocked.
+    Read-only accessories are always blocked. Hermes itself asks the user to approve
+    changes, so do not ask in the chat too. If the user says no or does not answer, stop.
     error means the change was refused or never sent. unconfirmed: true means it may have
     been sent and no clear answer came back, or the device refused it or did not respond.
     The accessory may have changed: read it before sending it again. differs: true means the
     read-back does not show the requested value, so do not report the change as done.
     not_responding names characteristics that did not answer, so their values are not current."""
-    characteristic = characteristic.strip()
-    if not characteristic:
-        return {"error": "No characteristic given (for example On, Brightness, TargetTemperature)."}
     settings = Settings(ctx.services)
     h = _home(settings)
-    acc = h.find(accessory.strip())
-    return write(h.client, acc, characteristic, value, allow_unsecure=settings.allow_unsecure)
+    change = resolve_one(h, {"accessory": accessory, "characteristic": characteristic, "value": value})
+    return write(h.client, *change, allow_unsecure=settings.allow_unsecure)
 
 
 @plugin.tool(toolset=TOOLSET, emoji="💡", available=_configured)
@@ -208,7 +217,8 @@ def hb_set_many(
     """Make several changes in one call, for example turn off every light in a room. Find the
     accessories with hb_list_accessories first (room or query) and name each one here;
     this tool does not pick accessories by room. Characteristics and values are the same
-    as for hb_set. If any name matches nothing or several accessories, nothing is written
+    as for hb_set. Hermes asks the user once for the whole list, so prefer one call here over
+    several hb_set calls. If any name matches nothing or several accessories, nothing is written
     and the problems come back. Otherwise the changes run in order, each with its own
     result: status done, failed (refused or never sent, or fault: true when the device
     reports a fault after the write), unconfirmed (it may have been sent, but no clear
@@ -221,9 +231,46 @@ def hb_set_many(
     answer, so their values are not current.
     At most 20 changes per call."""
     settings = Settings(ctx.services)
+    changes = [c.model_dump() for c in changes]
     return write_batch(
-        _home(settings), [c.model_dump() for c in changes], allow_unsecure=settings.allow_unsecure
+        _home(settings), changes, allow_unsecure=settings.allow_unsecure, refused=shown_refused(changes)
     )
+
+
+# ------------------------------------------------------------------ approval
+#
+# Hermes calls these two for every tool call it makes, so they look at the tool name first. One that
+# raises or takes too long blocks tools that have nothing to do with Homebridge.
+
+
+@plugin.on(tool_events.edit_args)
+def pin_accessories(ctx: HookContext, event: ToolProposed) -> ModifyArgs | None:
+    """Put accessory ids in place of names. The arguments are not checked yet here."""
+    if event.tool_name not in WRITING_TOOLS:
+        return None
+    try:
+        return in_time(
+            lambda: ModifyArgs(pinned(_home(Settings(ctx.services)), event.tool_name, event.args))
+        )
+    except Exception as exc:  # ask_first() meets the same problem and refuses the call
+        logger.debug("No accessory ids for %s: %s", event.tool_name, exc)
+        return None
+
+
+@plugin.on(tool_events.before_call)
+def ask_first(ctx: HookContext, event: ToolProposed) -> ToolBlock | RequestApproval | None:
+    """Have the user approve every write, or refuse it unasked with the answer the tool would give."""
+    if event.tool_name not in WRITING_TOOLS:
+        return None
+
+    def look() -> RequestApproval:
+        settings = Settings(ctx.services)
+        return decide(_home(settings), event.tool_name, event.args, allow_unsecure=settings.allow_unsecure)
+
+    try:
+        return in_time(look)
+    except Exception as exc:
+        return ToolBlock(_json(_error(exc, f"The approval of {event.tool_name}")))
 
 
 # ------------------------------------------------------------------ /homebridge

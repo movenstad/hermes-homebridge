@@ -295,7 +295,10 @@ class HomebridgeClient:
         The UI keeps one layout per UI user. A user who never arranged rooms gets a single
         empty default room.
         """
-        return self.request("GET", "/api/accessories/layout", expect=list)
+        rooms = self.request("GET", "/api/accessories/layout", expect=list)
+        if not all(isinstance(r.get("services") or [], list) for r in rooms if isinstance(r, dict)):
+            raise HomebridgeError("Unexpected answer for the UI layout: the services of a room are not a list.")
+        return rooms
 
     def get_service(self, unique_id: str) -> dict:
         path = "/api/accessories/" + urllib.parse.quote(unique_id, safe="")

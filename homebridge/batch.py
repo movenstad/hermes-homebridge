@@ -9,12 +9,13 @@ Writes are not run in parallel. Each PUT makes the Homebridge UI reload every se
 every bridge before it sets the value (``setAccessoryCharacteristic`` in homebridge-config-ui-x
 ``accessories.service.ts``), which is slow on small hosts. Hermes ends a tool call after 420
 seconds by default and a plugin cannot raise that, so no new write starts once the call has run for
-``TIME_BUDGET_SECONDS``, reads included; the rest come back as ``not_started``.
+``TIME_BUDGET_SECONDS``, reads included; the rest come back as ``not_started``. The two lookups for
+the approval (``approval.py``) count toward the 420 seconds too, the user's thinking time does not.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 from .accessory import NOT_RESPONDING_NOTE, Accessory
 from .client import clock
@@ -22,7 +23,7 @@ from .home import Home, ToolError
 from .write import DIFFERS_NOTE, READ_BACK_NOTE, describe, unexpected, write_and_read_back
 
 MAX_CHANGES = 20  # Hermes checks it, from the signature of hb_set_many
-TIME_BUDGET_SECONDS = 300.0
+TIME_BUDGET_SECONDS = 260.0
 STATUSES = ("done", "failed", "unconfirmed", "blocked", "skipped_fault", "not_started")
 
 _now = clock  # the token expiry's clock, which counts system suspend; replaced in tests
@@ -33,23 +34,27 @@ READ_BACK_FAULT = (
 )
 
 
-def _resolve(home: Home, changes: list[dict]) -> list[tuple[Accessory, str, Any]]:
+ResolvedChange = tuple[Accessory, str, Any]  # accessory, characteristic, value
+
+
+def resolve_one(home: Home, change: dict) -> ResolvedChange:
+    """One change with its accessory. Raises ToolError when the name does not resolve."""
+    characteristic = change["characteristic"].strip()
+    if not characteristic:
+        raise ToolError({"error": "No characteristic given (for example On, Brightness, TargetTemperature)."})
+    return home.find(change["accessory"].strip()), characteristic, change["value"]
+
+
+def resolve(home: Home, changes: list[dict]) -> list[ResolvedChange]:
     """Every change with its accessory. Raises ToolError listing each change that has a problem,
     so nothing is written when any name does not resolve."""
     home.accessories  # a problem with the whole home (the filter's layout) is not per change
     resolved, problems = [], []
-    for i, entry in enumerate(changes):
-        name, characteristic = entry["accessory"].strip(), entry["characteristic"].strip()
-        problem: dict = {}
-        if not characteristic:
-            problem = {"error": "No characteristic given (for example On, Brightness, TargetTemperature)."}
-        else:
-            try:
-                resolved.append((home.find(name), characteristic, entry["value"]))
-            except ToolError as exc:
-                problem = exc.payload
-        if problem:
-            problems.append({"index": i, "accessory": name, **problem})
+    for i, change in enumerate(changes):
+        try:
+            resolved.append(resolve_one(home, change))
+        except ToolError as exc:
+            problems.append({"index": i, "accessory": change["accessory"].strip(), **exc.payload})
     if problems:
         raise ToolError({
             "error": f"Nothing was written: {len(problems)} of {len(changes)} changes have a "
@@ -63,16 +68,19 @@ def _result(acc: Accessory, characteristic: str, value: Any, status: str) -> dic
     return {**describe(acc, characteristic, value), "status": status, "now": None}
 
 
-def write_batch(home: Home, changes: list[dict], *, allow_unsecure: bool) -> dict:
+def write_batch(
+    home: Home, changes: list[dict], *, allow_unsecure: bool, refused: Optional[dict[int, dict]] = None
+) -> dict:
     """Resolve every change (accessory, characteristic and value), then write them in order.
+    ``refused`` holds the refusals the user already saw, by index. Those are not tried again.
     Returns the tool's answer: a ``summary`` of counts per status, and one result per change in
     the order given."""
     start, stopped = _now(), False  # reading the accessory list counts toward the time limit too
-    resolved = _resolve(home, changes)
+    resolved = resolve(home, changes)
     latest: dict[str, Accessory] = {}  # the newest read-back of each accessory written to
     results: list[dict] = []
     fault_notes: dict[str, None] = {}  # one of each, in order
-    for acc, characteristic, value in resolved:
+    for i, (acc, characteristic, value) in enumerate(resolved):
         acc = latest.get(acc.id, acc)
         if not stopped and _now() - start >= TIME_BUDGET_SECONDS:
             stopped = True
@@ -84,9 +92,12 @@ def write_batch(home: Home, changes: list[dict], *, allow_unsecure: bool) -> dic
                 results.append(_result(acc, characteristic, value, "skipped_fault"))
                 fault_notes[acc.fault_note] = None
                 continue
-            out, updated = write_and_read_back(
-                home.client, acc, characteristic, value, allow_unsecure=allow_unsecure
-            )
+            if refused and i in refused:
+                out, updated = refused[i], acc
+            else:
+                out, updated = write_and_read_back(
+                    home.client, acc, characteristic, value, allow_unsecure=allow_unsecure
+                )
             latest[acc.id] = updated
             if out.get("blocked"):
                 result = _result(acc, characteristic, value, "blocked")
