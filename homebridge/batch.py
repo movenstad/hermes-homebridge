@@ -15,7 +15,7 @@ the approval (``approval.py``) count toward the 420 seconds too, the user's thin
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 from .accessory import NOT_RESPONDING_NOTE, Accessory
 from .client import clock
@@ -34,10 +34,10 @@ READ_BACK_FAULT = (
 )
 
 
-Change = tuple[Accessory, str, Any]  # accessory, characteristic, value
+ResolvedChange = tuple[Accessory, str, Any]  # accessory, characteristic, value
 
 
-def resolve_one(home: Home, change: dict) -> Change:
+def resolve_one(home: Home, change: dict) -> ResolvedChange:
     """One change with its accessory. Raises ToolError when the name does not resolve."""
     characteristic = change["characteristic"].strip()
     if not characteristic:
@@ -45,7 +45,7 @@ def resolve_one(home: Home, change: dict) -> Change:
     return home.find(change["accessory"].strip()), characteristic, change["value"]
 
 
-def resolve(home: Home, changes: list[dict]) -> list[Change]:
+def resolve(home: Home, changes: list[dict]) -> list[ResolvedChange]:
     """Every change with its accessory. Raises ToolError listing each change that has a problem,
     so nothing is written when any name does not resolve."""
     home.accessories  # a problem with the whole home (the filter's layout) is not per change
@@ -68,8 +68,11 @@ def _result(acc: Accessory, characteristic: str, value: Any, status: str) -> dic
     return {**describe(acc, characteristic, value), "status": status, "now": None}
 
 
-def write_batch(home: Home, changes: list[dict], *, allow_unsecure: bool) -> dict:
+def write_batch(
+    home: Home, changes: list[dict], *, allow_unsecure: bool, refused: Optional[dict[int, dict]] = None
+) -> dict:
     """Resolve every change (accessory, characteristic and value), then write them in order.
+    ``refused`` holds the refusals the user already saw, by index. Those are not tried again.
     Returns the tool's answer: a ``summary`` of counts per status, and one result per change in
     the order given."""
     start, stopped = _now(), False  # reading the accessory list counts toward the time limit too
@@ -77,7 +80,7 @@ def write_batch(home: Home, changes: list[dict], *, allow_unsecure: bool) -> dic
     latest: dict[str, Accessory] = {}  # the newest read-back of each accessory written to
     results: list[dict] = []
     fault_notes: dict[str, None] = {}  # one of each, in order
-    for acc, characteristic, value in resolved:
+    for i, (acc, characteristic, value) in enumerate(resolved):
         acc = latest.get(acc.id, acc)
         if not stopped and _now() - start >= TIME_BUDGET_SECONDS:
             stopped = True
@@ -89,9 +92,12 @@ def write_batch(home: Home, changes: list[dict], *, allow_unsecure: bool) -> dic
                 results.append(_result(acc, characteristic, value, "skipped_fault"))
                 fault_notes[acc.fault_note] = None
                 continue
-            out, updated = write_and_read_back(
-                home.client, acc, characteristic, value, allow_unsecure=allow_unsecure
-            )
+            if refused and i in refused:
+                out, updated = refused[i], acc
+            else:
+                out, updated = write_and_read_back(
+                    home.client, acc, characteristic, value, allow_unsecure=allow_unsecure
+                )
             latest[acc.id] = updated
             if out.get("blocked"):
                 result = _result(acc, characteristic, value, "blocked")

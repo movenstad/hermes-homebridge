@@ -22,7 +22,7 @@ from hermes_sdk.hooks import ModifyArgs, RequestApproval, ToolBlock, ToolPropose
 from pydantic import Field
 
 from .accessory_filter import ALLOW, DENY, NO_ROOMS, AccessoryFilter
-from .approval import WRITING_TOOLS, decide, in_time, pinned
+from .approval import WRITING_TOOLS, decide, in_time, pinned, shown_refused
 from .batch import MAX_CHANGES, resolve_one, write_batch
 from .client import HomebridgeError, connect
 from .home import Home, NothingReturned, ToolError
@@ -193,8 +193,8 @@ def hb_set(
     1 lock/0 unlock, TargetDoorState 1 close/0 open. Call once per characteristic; for
     several changes at once (a room's lights) use hb_set_many. Unlocking, opening doors,
     garage doors or windows, and disarming alarms are blocked unless the user allowed them.
-    Read-only accessories are always blocked. Hermes shows the user every change and asks before
-    it is sent, so do not ask in the chat too. If the user says no or does not answer, stop.
+    Read-only accessories are always blocked. Hermes itself asks the user to approve
+    changes, so do not ask in the chat too. If the user says no or does not answer, stop.
     error means the change was refused or never sent. unconfirmed: true means it may have
     been sent and no clear answer came back, or the device refused it or did not respond.
     The accessory may have changed: read it before sending it again. differs: true means the
@@ -231,8 +231,9 @@ def hb_set_many(
     answer, so their values are not current.
     At most 20 changes per call."""
     settings = Settings(ctx.services)
+    changes = [c.model_dump() for c in changes]
     return write_batch(
-        _home(settings), [c.model_dump() for c in changes], allow_unsecure=settings.allow_unsecure
+        _home(settings), changes, allow_unsecure=settings.allow_unsecure, refused=shown_refused(changes)
     )
 
 

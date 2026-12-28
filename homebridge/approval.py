@@ -32,17 +32,25 @@ from .write import describe, is_unsecure, refusal
 
 WRITING_TOOLS = {"hb_set", "hb_set_many"}
 
-# After 30 seconds in a plugin's hook, Hermes blocks every tool call, not only this plugin's, for a
-# minute (hermes_cli/plugins_dispatch.py). timeout_seconds does not prevent that: it counts per
-# request, and a lookup can log in, list and read the layout.
+# After 30 seconds in a plugin's hook, the default of plugins.hook_callback_timeout, Hermes blocks
+# every tool call, not only this plugin's, for a minute (hermes_cli/plugins_dispatch.py).
+# timeout_seconds does not prevent that: it counts per request, and a lookup can log in, list and
+# read the layout.
 LOOKUP_SECONDS = 20.0
 
 # Discord cuts the text of a card here, Slack and Telegram at 500 (_EA_REASON_BUDGET in their
 # adapters). The plugin is not told where the card goes.
 MAX_CARD = 300
-# Letters and symbols that show as nothing. Hermes shows them as an escape, like the ones that
-# unicodedata has as control characters or marks (agent/redact_approval_display.py).
-_BLANK = "\u115f\u1160\u2800\u3164\uffa0"
+# Characters that show as nothing. Hermes shows them, and all of Unicode's category C, as an escape
+# (_APPROVAL_BLANK_GLYPHS in agent/redact_approval_display.py).
+_BLANK = "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0" + "".join(
+    map(chr, [*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)])
+)
+
+# The refusals the last card of a batch showed, by index, for each batch that had any. A setting or a
+# limit can change while the card is open, and the user did not approve those changes.
+# shortcut: kept until the plugin is loaded again, a few lines per batch. Expire them if it adds up.
+_shown_refused: dict[str, dict[int, dict]] = {}
 
 
 def in_time(look: Callable[[], Any]) -> Any:
@@ -61,13 +69,22 @@ def in_time(look: Callable[[], Any]) -> Any:
         return future.result(LOOKUP_SECONDS)
     except TimeoutError:
         raise HomebridgeError(
-            f"Nothing was written: Homebridge took longer than {LOOKUP_SECONDS:g} seconds to list its "
-            f"accessories, so the user could not be asked. Try again later."
+            f"Nothing was written: Homebridge took longer than {LOOKUP_SECONDS:g} seconds to answer, "
+            f"so the user could not be asked. Try again later."
         ) from None
 
 
 def _changes(tool: str, args: Mapping[str, Any]) -> list[dict]:
     return args["changes"] if tool == "hb_set_many" else [dict(args)]
+
+
+def _batch_key(changes: list[dict]) -> str:
+    return json.dumps(changes, sort_keys=True)
+
+
+def shown_refused(changes: list[dict]) -> dict[int, dict]:
+    """The changes of this batch that the user was told will be refused: index and refusal."""
+    return _shown_refused.get(_batch_key(changes), {})
 
 
 def pinned(home: Home, tool: str, args: Mapping[str, Any]) -> dict:
@@ -96,9 +113,11 @@ def decide(home: Home, tool: str, args: Mapping[str, Any], *, allow_unsecure: bo
             "accessories": unpinned,
         })
     refusals = [refusal(*change, allow_unsecure=allow_unsecure) for change in resolved]
-    if all(refusals):
-        # every change is refused, so the batch sends nothing and only gives its answer
-        raise ToolError(refusals[0] if single else write_batch(home, changes, allow_unsecure=allow_unsecure))
+    if single and refusals[0]:
+        raise ToolError(refusals[0])
+    if not single and all(refused or acc.fault for refused, (acc, _, _) in zip(refusals, resolved)):
+        # refused, or skipped for a fault: the batch sends nothing and only gives its answer
+        raise ToolError(write_batch(home, changes, allow_unsecure=allow_unsecure))
 
     home.rooms()  # the card tells accessories apart by UI name and room
     lines, covers = [], []
@@ -122,6 +141,11 @@ def decide(home: Home, tool: str, args: Mapping[str, Any], *, allow_unsecure: bo
                      f"characters every chat app can show. "
                      + ("Split the changes into smaller batches." if len(lines) > 1 else "Use a shorter value.")
         })
+    if not single:
+        if any(refusals):
+            _shown_refused[_batch_key(changes)] = {i: r for i, r in enumerate(refusals) if r}
+        else:
+            _shown_refused.pop(_batch_key(changes), None)
     return RequestApproval(text, hashlib.sha256(json.dumps(covers).encode()).hexdigest())
 
 
@@ -144,7 +168,7 @@ def _shown_length(text: str) -> int:
     """How long the text can get in a chat app: HTML-escaped, invisible characters as the escape
     Hermes shows for them, and the characters that UTF-16 needs two units for (Telegram) as two."""
     return sum(
-        len(ch.encode("unicode_escape")) if ch in _BLANK or (ch != "\n" and unicodedata.category(ch)[0] in "CM")
+        len(ch.encode("unicode_escape")) if ch in _BLANK or (ch != "\n" and unicodedata.category(ch)[0] == "C")
         else 2 if ch > "\uffff" else 1
         for ch in html.escape(text)
     )

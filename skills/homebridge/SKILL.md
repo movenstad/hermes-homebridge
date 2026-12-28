@@ -52,7 +52,8 @@ search again. Try again when the user says it is running.
 ### Approval
 
 Before `hb_set` or `hb_set_many` sends anything, Hermes shows the user a card with the accessories
-and the new values, and waits for the answer. Reading never asks.
+and the new values, and waits for the answer. There is no card when the user already answered
+session or always to exactly that call, or turned the question off in Hermes. Reading never asks.
 
 - Make the call and let the card ask. Do not ask "shall I?" in the chat as well.
 - Each call is one card. Prefer one `hb_set_many` over several `hb_set` calls.
@@ -62,7 +63,8 @@ and the new values, and waits for the answer. Reading never asks.
   as JSON text, with the `candidates`, `problems`, `writable` or `results` in it. Read it and fix
   the call as usual.
 - In a list where only some changes would be refused, the card marks those and the others still
-  run. If the error says the text is too long for a card, split the list into smaller batches.
+  run. An accessory with a fault is skipped, and the card does not say so. If the error says the
+  text is too long for a card, split the list into smaller batches.
 - An always answer covers exactly that call: the same accessories, values and order. Anything else
   asks again.
 - Never suggest a Hermes setting that turns the question off.

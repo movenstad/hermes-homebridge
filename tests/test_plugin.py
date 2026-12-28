@@ -2855,6 +2855,53 @@ def test_a_refused_change_is_marked_and_the_others_still_run(server):
     assert [r["status"] for r in out["results"]] == ["blocked", "done", "failed"]
 
 
+@pytest.mark.parametrize("why", ["unlocking allowed", "no longer read-only", "limit raised by the first write"])
+def test_a_change_marked_as_refused_is_never_sent_by_that_call(hb, why):
+    """The user approved a card that said it would not happen."""
+    fake, ctx = hb
+    refused = {"unlocking allowed": ("Front Door", "LockTargetState", "0"),
+               "no longer read-only": ("Kitchen Lamp", "On", False),
+               "limit raised by the first write": (LAMP, "Brightness", 80)}[why]
+    brightness = next(c for c in _svc(fake, LAMP)["serviceCharacteristics"] if c["type"] == "Brightness")
+    if why == "no longer read-only":
+        ctx.config["read_only_accessories"] = ["Kitchen Lamp"]
+    if why == "limit raised by the first write":
+        brightness["maxValue"] = 50
+        fake.after_put = lambda service: brightness.update(maxValue=100)
+    batch = many((LAMP, "On", True), refused)
+    args, answer = ask(ctx, "hb_set_many", batch)
+    assert "\nWill be refused, set " in answer["message"]
+    ctx.config.update(allow_unsecure_actions=True, read_only_accessories=[])
+    out = call(ctx, "hb_set_many", **args)
+    assert [r["status"] for r in out["results"]] in (["done", "blocked"], ["done", "failed"])
+    assert out["results"][1]["error"] and len(puts(fake)) == 1
+    # a new call gets a new card, without the mark, and that one is sent
+    args, answer = ask(ctx, "hb_set_many", batch)
+    assert "Will be refused" not in answer["message"]
+    assert call(ctx, "hb_set_many", **args)["summary"] == {"done": 2}
+
+
+def test_a_batch_that_would_send_nothing_gets_no_card(hb):
+    """A batch skips an accessory with a fault, and hb_set does not."""
+    fake, ctx = hb
+    fake.set_value(LAMP, "StatusFault", 1)
+    for batch in (many((LAMP, "On", True)), many((LAMP, "On", True), ("Front Door", "LockTargetState", 0))):
+        assert blocked(ctx, "hb_set_many", batch) == call(ctx, "hb_set_many", **batch)
+    assert puts(fake) == []
+    assert card(ctx, "hb_set_many", many((LAMP, "On", True), ("Kitchen Lamp", "On", True)))
+    assert card(ctx, "hb_set", change(LAMP, "On", True))
+
+
+def test_a_malformed_layout_does_not_stop_a_change(hb):
+    """Rooms are extras, unless a filter pattern needs them."""
+    fake, ctx = hb
+    fake.answers[("GET", "/api/accessories/layout")] = (200, [{"name": "Lounge", "services": 5}])
+    assert card(ctx, "hb_set", change(LAMP, "On", True)) == "Set On to on: Living Room Lamp"
+    assert call(ctx, "hb_list_accessories")["count"]
+    ctx.config["accessory_denylist"] = ["Kitchen*"]
+    assert "layout" in blocked(ctx, "hb_set", change(LAMP, "On", True))["error"]
+
+
 def test_the_card_says_when_a_change_unlocks(server):
     _, ctx = server(positions=True, config={"allow_unsecure_actions": True})
     assert card(ctx, "hb_set_many", many(
@@ -2914,6 +2961,8 @@ def test_an_accessory_without_a_name_is_shown_by_id(hb):
     ("\ufe0f", 6),  # part of many emoji; Hermes shows it as \ufe0f
     ("\u200b", 6),
     ("\u3164", 6),
+    ("\u034f", 6),
+    ("\u0301", 1),  # an accent of its own, as in many scripts, shows as itself
 ])
 def test_a_card_that_a_chat_app_would_cut_is_refused(server, filler, shown):
     fake, ctx = server(tv=True)
@@ -2985,10 +3034,12 @@ def test_an_unexpected_problem_is_a_refusal(hb):
     {}, {"accessory": LAMP}, {"accessory": 5, "characteristic": "On", "value": True},
     {"changes": "x"}, {"changes": [5]}, {"changes": [{"accessory": LAMP}]},
 ])
-def test_arguments_hermes_has_not_checked_yet_are_left_alone(hb, args):
+def test_arguments_that_do_not_fit_are_left_alone_and_never_asked_about(hb, args):
     _, ctx = hb
     for name in ("hb_set", "hb_set_many"):
         assert ctx.fire(tool_events.edit_args, name, args) is None
+        # Hermes refuses these itself before it gets this far
+        assert ctx.fire(tool_events.before_call, name, args)["action"] == "block"
 
 
 def test_the_lookup_sees_the_profile_of_the_call(hb, monkeypatch):

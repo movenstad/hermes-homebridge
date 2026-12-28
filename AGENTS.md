@@ -82,10 +82,11 @@ say what kind of setup it was (Homebridge and UI versions, plugin type), not who
 
 - Every tool that writes goes through the approval: add it to `WRITING_TOOLS` in `approval.py` and
   put every change it makes on the card. A new tool fails
-  `test_every_tool_only_reads_or_asks_first` until that is decided. The two hooks run for every
-  tool call in Hermes, so they return at once for other tools and never raise, and a lookup gives
-  up after 20 seconds. A hook that takes 30 seconds makes Hermes block every tool for a minute.
-
+  `test_every_tool_only_reads_or_asks_first` until that is decided. A change the card marks as
+  refused is not sent by that call, whatever changes in between (`shown_refused()`). The two hooks
+  run for every tool call in Hermes, so they return at once for other tools and never raise, and a
+  lookup gives up after 20 seconds. A hook that takes 30 seconds (the default of
+  `plugins.hook_callback_timeout`) makes Hermes block every tool for a minute.
 - Ground every assumption about Homebridge in source: homebridge-config-ui-x, hap-client and
   HAP-NodeJS at the versions in the README. Note the file in a comment or the PR when it
   matters. Do not guess value meanings; HAP-NodeJS `CharacteristicDefinitions.ts` has them.

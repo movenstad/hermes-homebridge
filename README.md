@@ -197,7 +197,7 @@ The tools leave out HAP plumbing: services the Homebridge UI hides too (Protocol
 
 ### Hermes asks before each change
 
-Before `hb_set` or `hb_set_many` changes anything, Hermes shows you a card with the accessories and the new values. Nothing is sent until you approve it. If you say no, do not answer in time, or nobody is there to answer, nothing is sent. Listing and reading never ask.
+Before `hb_set` or `hb_set_many` changes anything, Hermes shows you a card with the accessories and the new values. Nothing is sent until you approve it. If you say no, do not answer in time, or nobody is there to answer, nothing is sent. The Hermes settings further down can turn this off. Listing and reading never ask.
 
 A list of changes gets one card. Changes with the same value share a line:
 
@@ -206,17 +206,19 @@ Set On to off: Living Room Lamp, Kitchen Lamp
 Set TargetPosition to 40: Study Blind
 ```
 
-- `Will be refused, set ...` marks a change the plugin will not make, such as opening a window while that is not allowed. The other changes on the card still run. If every change would be refused, there is no card.
+- `Will be refused, set ...` marks a change the plugin will not make, such as opening a window while that is not allowed. It stays refused for that call, also if you change the setting while the card is open. The other changes on the card still run.
+- A list skips an accessory that reports a fault, and the card does not say so. The result does. If nothing in the list would be sent, there is no card.
 - `Unlock, open or disarm, set ...` marks a change that needs `allow_unsecure_actions`, when you have turned that on.
 - When two accessories have the same name, the room and the start of the id follow it: `Living Room Lamp (Lounge, 41ccfebc)`.
 - The write goes to the accessory on the card, also if something is renamed while the card is open.
-- The whole text has to fit in 300 characters, because chat apps cut off longer ones. The agent has to split a longer list into several cards. With short names, about 19 lamps fit on one.
+- The whole text has to fit in 300 characters, because chat apps cut off longer ones. The agent has to split a longer list into several cards. With short names, about 19 lamps fit on one. The classic terminal chat shows at most 10 rows of the text, and says so when it cuts the rest.
 
 You can approve a change once, for the session, or always. A session or always answer covers exactly what the card showed: the same accessories, the same values, in the same order. Approving 30 percent on a blind does not approve 100 percent. Hermes keeps an always answer as a `plugin_rule:` line under `command_allowlist` in `config.yaml`. The line does not say which change it is for. Remove it and Hermes asks again.
 
 Some Hermes settings skip the card. They apply to every tool, and the plugin cannot see them:
 
-- `/yolo`, and `approvals.mode` set to `off`
+- `/yolo`, `hermes --yolo`, `HERMES_YOLO_MODE` in the environment, and `approvals.mode` set to `off`
+- `hermes -z`, which approves everything by itself
 - `approvals.cron_mode`, `approvals.single_query_mode` and `approvals.unattended_mode` set to `approve`, for scheduled jobs, `hermes chat -q`, and webhooks and other turns that no person started
 - `delegation.subagent_auto_approve` set to `true`, for subagents
 
@@ -348,7 +350,7 @@ The plugin also guards the connection on its own:
 ## Limits
 
 - When Homebridge is stopped, restarting or unreachable from the UI, the UI answers with an empty accessory list and no reason. Every tool and `/homebridge` then say so, and nothing is written. Check in the UI that Homebridge is running, and open its Accessories page. After six failed reads in a row the UI forgets the bridge, and opening that page makes it search again. Restarting Homebridge from the UI does too. Then try again. The UI's log may show why, but by default it leaves out most connection problems.
-- Homebridge has 20 seconds to list its accessories before a change. If that takes longer, nothing is written and the answer says so. A home that is always that slow can be read but not changed. Hermes itself sets the limit: a plugin that takes 30 seconds at this point makes it block every tool for a minute.
+- Before a change, Homebridge has 20 seconds to log Hermes in, list its accessories and send the rooms. If that takes longer, nothing is written and the answer says so. A home that is always that slow can be read but not changed. The reason is a limit in Hermes: a plugin that takes 30 seconds at this point (the default of `plugins.hook_callback_timeout`) makes it block every tool for a minute. Do not set that below 20.
 - HAP accessories only. Matter-only accessories are not in the REST API's control path.
 - No push events yet. Hermes reads state when asked, or on a cron schedule.
 - HomeKit's "No Response" only shows when one accessory is read or written, and only with Homebridge UI 5.30.0 or newer. `hb_get_accessory`, `hb_set` and `hb_set_many` then name the characteristics that did not answer in `not_responding`. The values shown for them are not current: they are old, or a HomeKit default such as 0 or `false`. The UI's accessory list does not say what did not answer, so `hb_list_accessories` and `/homebridge` can show such a value without a warning. Read the one accessory when it matters.
