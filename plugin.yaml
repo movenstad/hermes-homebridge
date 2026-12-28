@@ -1,9 +1,9 @@
 name: hermes-homebridge
-version: 0.13.2
+version: 0.14.0
 manifest_version: 2
 api_version: 1
 requires_hermes: ">=1.1.0"
-description: "Control Homebridge (HomeKit) accessories from Hermes: list, read and set lights, switches, sensors, thermostats and more through the Homebridge UI API."
+description: "Control Homebridge (HomeKit) accessories from Hermes: list, read and set lights, switches, sensors, thermostats and more through the Homebridge UI API. Hermes asks you before each change."
 author: Martin Ovenstad
 license: MIT
 homepage: https://github.com/movenstad/hermes-homebridge
@@ -63,3 +63,5 @@ config_schema:
     default: []
     label: "Read-only accessories"
     description: "Patterns for accessories Hermes can read but never change. Same patterns as the hidden list. A single * makes the whole plugin read-only."
+provides_hooks:
+  - pre_tool_call

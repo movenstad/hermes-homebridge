@@ -3,8 +3,9 @@
 ``write()`` is the only code that sends a PUT, so every write path (``hb_set``, batches in
 ``batch.py``, scenes later) gets the same name matching, value coercion and checks,
 unlock/open/disarm guard and read-back. ``describe()`` builds the fields every answer about one
-change shares. ``write_and_read_back()`` is the same write that also hands back the updated
-accessory. Neither raises for Homebridge errors; they return the outcome, so a caller
+change shares. ``refusal()`` holds the checks, which the approval (``approval.py``) also asks
+before the user sees anything. ``write_and_read_back()`` is the same write that also hands back the
+updated accessory. Neither raises for Homebridge errors; they return the outcome, so a caller
 that writes to many accessories can report each one. ``unexpected()`` is the outcome when the
 plugin itself fails halfway.
 """
@@ -14,7 +15,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from typing import Any
+from typing import Any, Optional
 
 from .accessory import NOT_RESPONDING_NOTE, Accessory, normalize
 from .accessory_filter import READ_ONLY
@@ -199,6 +200,42 @@ def unexpected(acc: Accessory, characteristic: str, value: Any) -> dict:
     }
 
 
+def refusal(acc: Accessory, characteristic: str, value: Any, *, allow_unsecure: bool) -> Optional[dict]:
+    """The tool's answer for a change that ``write()`` does not send, None when it sends it."""
+    # Read-only (the accessory filter's verdict, set by Home) comes first: before matching
+    # names and before the guard, so the answer never suggests allow_unsecure_actions.
+    if acc.read_only:
+        return {
+            "error": f"Refused: '{acc.name}' is read-only. It matches '{acc.read_only_pattern}' in "
+                     f"{READ_ONLY}, so Hermes can read it but never change it. This is the user's "
+                     f"setting. They can change it by setting the whole list again: {list_hint(READ_ONLY)}",
+            "blocked": True,
+            "read_only": True,
+        }
+    # matched case-insensitively before the guard, so "locktargetstate" is guarded too
+    name = writable_name(acc, characteristic)
+    if not name:
+        return {
+            "error": f"{acc.name} has no writable '{characteristic}'.",
+            "writable": sorted(acc.settable()),
+        }
+    try:
+        value = checked(value, acc.writable()[name])
+    except ValueError as exc:
+        return {
+            "error": f"Not sent: {name} on '{acc.name}' {exc}, not {value!r}.",
+            "accessory": acc.name, "id": acc.id, "characteristic": name,
+        }
+    if is_unsecure(acc.hap_type, name, value) and not allow_unsecure:
+        return {
+            "error": f"Refused: setting {name} to {value!r} would unlock, open or disarm "
+                     f"'{acc.name}'. This plugin blocks that by default. The user can allow it "
+                     f"with: {set_hint('allow_unsecure_actions')} true",
+            "blocked": True,
+        }
+    return None
+
+
 def write(
     client: HomebridgeClient,
     acc: Accessory,
@@ -229,38 +266,11 @@ def write_and_read_back(
     """``write()``, plus the accessory as the read-back shows it (``acc`` itself when there was
     no read-back), so a batch can start the next change to it from there. Unexpected errors come
     through: the caller turns them into a result with ``unexpected()``."""
-    # Read-only (the accessory filter's verdict, set by Home) comes first: before matching
-    # names and before the guard, so the answer never suggests allow_unsecure_actions.
-    if acc.read_only:
-        return {
-            "error": f"Refused: '{acc.name}' is read-only. It matches '{acc.read_only_pattern}' in "
-                     f"{READ_ONLY}, so Hermes can read it but never change it. This is the user's "
-                     f"setting. They can change it by setting the whole list again: {list_hint(READ_ONLY)}",
-            "blocked": True,
-            "read_only": True,
-        }, acc
-    writable = acc.writable()
+    refused = refusal(acc, characteristic, value, allow_unsecure=allow_unsecure)
+    if refused:
+        return refused, acc
     name = writable_name(acc, characteristic)
-    # matched case-insensitively before the guard, so "locktargetstate" is guarded too
-    if not name:
-        return {
-            "error": f"{acc.name} has no writable '{characteristic}'.",
-            "writable": sorted(acc.settable()),
-        }, acc
-    try:
-        value = checked(value, writable[name])
-    except ValueError as exc:
-        return {
-            "error": f"Not sent: {name} on '{acc.name}' {exc}, not {value!r}.",
-            "accessory": acc.name, "id": acc.id, "characteristic": name,
-        }, acc
-    if is_unsecure(acc.hap_type, name, value) and not allow_unsecure:
-        return {
-            "error": f"Refused: setting {name} to {value!r} would unlock, open or disarm "
-                     f"'{acc.name}'. This plugin blocks that by default. The user can allow it "
-                     f"with: {set_hint('allow_unsecure_actions')} true",
-            "blocked": True,
-        }, acc
+    value = checked(value, acc.writable()[name])
     change = describe(acc, name, value)
     try:
         updated = acc.refreshed(client.set_characteristic(acc.id, name, value))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import contextvars
 import copy
 import importlib.util
 import json
@@ -16,6 +17,7 @@ from functools import partial
 from pathlib import Path
 
 import pytest
+from hermes_sdk import tool as tool_events
 from hermes_sdk.testing import FakeSecrets, FakeServices, FakeSettings, TestHost
 from hermes_sdk.tools import ArgumentError
 
@@ -68,6 +70,11 @@ class FakeCtx:
     def _run(self, method, *args):
         with TestHost(plugin.plugin, services=self.services) as host:
             return getattr(host, method)(*args)
+
+    def fire(self, event, name, args):
+        """What the plugin's one subscription to this event answers, None when it has nothing to say."""
+        [answer] = self._run("fire_hook", event, {"tool_name": name, "args": args})
+        return answer
 
     def _call(self, name, args):
         try:
@@ -2700,3 +2707,324 @@ def test_anything_like_a_pin_is_masked_in_ui_errors(server, answer):
     outs += [call(ctx, "hb_list_accessories"), ctx.commands["homebridge"]("")]
     for out in outs:
         assert PIN not in json.dumps(out) and "***-**-***" in json.dumps(out)
+
+
+# ------------------------------------------------------------------ approval
+
+approval = sys.modules.get("hermes_homebridge.homebridge.approval")
+READING_TOOLS = {"hb_list_accessories", "hb_get_accessory"}
+
+
+def ask(ctx, name, args, edit=lambda args: args):
+    """What Hermes does with a call before it runs: the plugin edits the arguments, then says whether
+    to ask the user. ``edit`` is another plugin's edit in between. Returns the final arguments and
+    the answer."""
+    patch = ctx.fire(tool_events.edit_args, name, args)
+    args = edit({**args, **patch["args"]} if patch else args)
+    return args, ctx.fire(tool_events.before_call, name, args)
+
+
+def card(ctx, name, args):
+    """The text the user is asked to approve."""
+    _, answer = ask(ctx, name, args)
+    assert answer["action"] == "approve", answer
+    return answer["message"]
+
+
+def rule_key(ctx, name, args):
+    _, answer = ask(ctx, name, args)
+    assert answer["action"] == "approve", answer
+    return answer["rule_key"]
+
+
+def blocked(ctx, name, args, **kwargs):
+    """The JSON answer of a call that is refused without asking the user."""
+    _, answer = ask(ctx, name, args, **kwargs)
+    assert answer["action"] == "block", answer
+    return json.loads(answer["message"], parse_constant=lambda c: pytest.fail(f"{c} is not valid JSON"))
+
+
+def many(*changes):
+    return {"changes": [change(*c) for c in changes]}
+
+
+def uid_of(fake, name):
+    return _svc(fake, name)["uniqueId"]
+
+
+def test_a_change_is_shown_before_anything_is_sent(hb):
+    fake, ctx = hb
+    args, answer = ask(ctx, "hb_set", change("living room lamp", "brightness", "30"))
+    assert answer["action"] == "approve"
+    assert answer["message"] == "Set Brightness to 30: Living Room Lamp"
+    assert puts(fake) == []
+    assert call(ctx, "hb_set", **args)["now"] == 30
+
+
+def test_a_batch_is_one_card_with_equal_changes_grouped_in_order(server):
+    fake, ctx = server(positions=True)
+    args, answer = ask(ctx, "hb_set_many", many(
+        (LAMP, "On", False), ("Kitchen Lamp", "on", "off"), ("Study Blind", "TargetPosition", 40),
+        (LAMP, "On", False),
+    ))
+    assert answer["message"] == (
+        "Set On to off: Living Room Lamp, Kitchen Lamp\n"
+        "Set TargetPosition to 40: Study Blind\n"
+        "Set On to off: Living Room Lamp"
+    )
+    assert puts(fake) == []
+    assert call(ctx, "hb_set_many", **args)["summary"] == {"done": 4}
+
+
+@pytest.mark.parametrize("asked", ["name", "old id", "UI name"])
+def test_whatever_names_the_accessory_becomes_its_current_id(server, asked):
+    fake, ctx = server()
+    old = upgrade(fake)["Kitchen Lamp"]
+    kitchen = _svc(fake, "Kitchen Lamp")
+    place(fake, [layout_entry(kitchen, customName="Ceiling")], [])
+    given = {"name": " kitchen lamp ", "old id": old, "UI name": "ceiling"}[asked]
+    assert kitchen["uniqueId"] != old
+    args, answer = ask(ctx, "hb_set", change(given, "On", False))
+    assert args == change(kitchen["uniqueId"], "On", False) and answer["action"] == "approve"
+    args, answer = ask(ctx, "hb_set_many", many((LAMP, "On", True), (given, "On", False)))
+    assert args == many((uid_of(fake, LAMP), "On", True), (kitchen["uniqueId"], "On", False))
+    assert answer["action"] == "approve"
+
+
+def test_the_write_goes_to_the_accessory_on_the_card_after_a_name_swap(hb):
+    fake, ctx = hb
+    lamp, kitchen = _svc(fake, LAMP), _svc(fake, "Kitchen Lamp")
+    args, answer = ask(ctx, "hb_set", change(LAMP, "On", True))
+    assert answer["message"] == "Set On to on: Living Room Lamp"
+    lamp["serviceName"], kitchen["serviceName"] = kitchen["serviceName"], lamp["serviceName"]
+    assert call(ctx, "hb_set", **args)["success"]
+    assert puts(fake) == [f"/api/accessories/{lamp['uniqueId']}"]
+
+
+def test_a_name_in_the_final_arguments_is_refused(hb):
+    fake, ctx = hb
+    out = blocked(ctx, "hb_set", change(LAMP, "On", True), edit=lambda args: change("Kitchen Lamp", "On", True))
+    assert "Nothing was written" in out["error"]
+    assert out["accessories"] == [{"given": "Kitchen Lamp", "id": uid_of(fake, "Kitchen Lamp")}]
+    out = blocked(ctx, "hb_set_many", many((LAMP, "On", True)), edit=lambda args: many(
+        (uid_of(fake, LAMP), "On", True), ("Kitchen Lamp", "On", True)))
+    assert out["accessories"] == [{"given": "Kitchen Lamp", "id": uid_of(fake, "Kitchen Lamp")}]
+    # an edit to another accessory's id is fine: the card shows that one
+    _, answer = ask(ctx, "hb_set", change(LAMP, "On", True),
+                    edit=lambda args: change(uid_of(fake, "Kitchen Lamp"), "On", True))
+    assert answer["message"] == "Set On to on: Kitchen Lamp"
+
+
+@pytest.mark.parametrize("args, config", [
+    (("Attic Lamp", "On", True), {}),  # no such accessory
+    (("lamp", "On", True), {}),  # two of them
+    ((LAMP, " ", True), {}),
+    ((LAMP, "TargetPosition", 10), {}),  # not writable here
+    ((LAMP, "Brightness", 101), {}),
+    ((LAMP, "On", True), {"accessory_denylist": [LAMP]}),
+    ((LAMP, "On", True), {"read_only_accessories": [LAMP]}),
+    (("Front Door", "LockTargetState", 0), {}),
+    ((LAMP, "On", True), {"allow_unsecure_actions": "maybe"}),
+])
+def test_a_change_that_is_refused_anyway_gets_the_tools_answer_and_no_card(hb, args, config):
+    fake, ctx = hb
+    ctx.config.update(config)
+    assert blocked(ctx, "hb_set", change(*args)) == call(ctx, "hb_set", **change(*args))
+    batch = many(args, args)  # every change refused
+    assert blocked(ctx, "hb_set_many", batch) == call(ctx, "hb_set_many", **batch)
+    assert puts(fake) == []
+
+
+def test_a_name_that_does_not_resolve_stops_the_batch_without_a_card(hb):
+    fake, ctx = hb
+    out = blocked(ctx, "hb_set_many", many((LAMP, "On", True), ("lamp", "On", True)))
+    assert "Nothing was written: 1 of 2" in out["error"] and len(out["problems"][0]["candidates"]) == 2
+    assert puts(fake) == []
+
+
+def test_a_refused_change_is_marked_and_the_others_still_run(server):
+    fake, ctx = server(positions=True)
+    args, answer = ask(ctx, "hb_set_many", many(
+        ("Roof Window", "TargetPosition", 50), ("Study Blind", "TargetPosition", 50), (LAMP, "Brightness", 101)))
+    assert answer["message"] == (
+        "Will be refused, set TargetPosition to 50: Roof Window\n"
+        "Set TargetPosition to 50: Study Blind\n"
+        "Will be refused, set Brightness to 101: Living Room Lamp"
+    )
+    out = call(ctx, "hb_set_many", **args)
+    assert [r["status"] for r in out["results"]] == ["blocked", "done", "failed"]
+
+
+def test_the_card_says_when_a_change_unlocks(server):
+    _, ctx = server(positions=True, config={"allow_unsecure_actions": True})
+    assert card(ctx, "hb_set_many", many(
+        ("Front Door", "locktargetstate", "0"), ("Front Door", "LockTargetState", 1),
+        ("Roof Window", "TargetPosition", 5), ("Study Blind", "TargetPosition", 5),
+    )) == (
+        "Unlock, open or disarm, set LockTargetState to 0: Front Door\n"
+        "Set LockTargetState to 1: Front Door\n"
+        "Unlock, open or disarm, set TargetPosition to 5: Roof Window\n"
+        "Set TargetPosition to 5: Study Blind"
+    )
+
+
+def test_accessories_with_the_same_name_are_told_apart(server):
+    fake, ctx = server()
+    one, two = add_twins(fake, "PLUG-1", "PLUG-2")
+    both = many((one["uniqueId"], "On", True), (two["uniqueId"], "On", True))
+    a, b = one["uniqueId"][:8], two["uniqueId"][:8]
+    assert card(ctx, "hb_set_many", both) == f"Set On to on: Outlet 1 ({a}), Outlet 1 ({b})"
+    place(fake, [layout_entry(one)], [layout_entry(two)])
+    assert card(ctx, "hb_set_many", both) == f"Set On to on: Outlet 1 (Lounge, {a}), Outlet 1 (Study, {b})"
+    # a name that only differs in case or spaces, or that another one has in the Homebridge UI
+    lamp, door = uid_of(fake, LAMP), uid_of(fake, "Front Door")
+    _svc(fake, "Kitchen Lamp")["serviceName"] = "living  room lamp"
+    place(fake, [layout_entry(two, customName="Front Door")], [])
+    assert card(ctx, "hb_set", change(lamp, "On", True)) == (
+        f"Set On to on: Living Room Lamp (Default Room, {lamp[:8]})")
+    assert card(ctx, "hb_set", change(door, "LockTargetState", 1)) == (
+        f"Set LockTargetState to 1: Front Door (Default Room, {door[:8]})")
+    # hidden ones do not count: the user keeps them out of Hermes
+    ctx.config["accessory_denylist"] = [two["uniqueId"]]
+    assert card(ctx, "hb_set", change(one["uniqueId"], "On", True)) == "Set On to on: Outlet 1"
+
+
+def test_a_name_or_value_cannot_fake_a_line(server):
+    fake, ctx = server(tv=True)
+    _svc(fake, LAMP)["serviceName"] = "Lamp\nSet On to on:\u2028 Kitchen \t Lamp"
+    lamp = next(s for s in fake.services if s["serviceName"].startswith("Lamp\n"))
+    assert card(ctx, "hb_set", change(lamp["uniqueId"], "On", False)) == (
+        "Set On to off: Lamp Set On to on: Kitchen Lamp")
+    assert card(ctx, "hb_set", change("Den TV", "ConfiguredName", "TV\r\nSet On  to on: X")) == (
+        "Set ConfiguredName to TV Set On to on: X: Den TV")
+
+
+def test_an_accessory_without_a_name_is_shown_by_id(hb):
+    fake, ctx = hb
+    lamp = _svc(fake, LAMP)
+    lamp["serviceName"] = ""
+    assert card(ctx, "hb_set", change(lamp["uniqueId"], "On", True)) == f"Set On to on: ({lamp['uniqueId'][:8]})"
+
+
+@pytest.mark.parametrize("filler, shown", [
+    ("x", 1),
+    ("&", 5),  # &amp; in the apps that take HTML
+    ("å", 1),
+    ("\U0001f4a1", 2),  # Telegram counts UTF-16
+    ("\ufe0f", 6),  # part of many emoji; Hermes shows it as \ufe0f
+    ("\u200b", 6),
+    ("\u3164", 6),
+])
+def test_a_card_that_a_chat_app_would_cut_is_refused(server, filler, shown):
+    fake, ctx = server(tv=True)
+    room = 300 - len("Set ConfiguredName to : Den TV")
+    value = filler * (room // shown) + "x" * (room % shown)
+    assert value in card(ctx, "hb_set", change("Den TV", "ConfiguredName", value))
+    out = blocked(ctx, "hb_set", change("Den TV", "ConfiguredName", value + "x"))
+    assert "Nothing was written" in out["error"] and "300" in out["error"] and "shorter" in out["error"]
+    out = blocked(ctx, "hb_set_many", many(("Den TV", "ConfiguredName", value), (LAMP, "On", True)))
+    assert "smaller batches" in out["error"]
+    assert puts(fake) == []
+
+
+def test_what_an_always_answer_covers(server):
+    fake, ctx = server(positions=True)
+    lamp = uid_of(fake, LAMP)
+    key = rule_key(ctx, "hb_set", change(LAMP, "Brightness", 30))
+    assert rule_key(ctx, "hb_set", change(lamp, "brightness", "30")) == key
+    assert rule_key(ctx, "hb_set", change(lamp, "Brightness", 30.0)) == key
+    warm = rule_key(ctx, "hb_set", change("Hallway Thermostat", "TargetTemperature", 21))
+    assert rule_key(ctx, "hb_set", change("Hallway Thermostat", "TargetTemperature", "21.0")) == warm
+    others = [
+        change(LAMP, "Brightness", 31), change(LAMP, "On", True), change("Kitchen Lamp", "On", True),
+        change("Study Blind", "TargetPosition", 30),
+    ]
+    assert len({key, warm, *(rule_key(ctx, "hb_set", c) for c in others)}) == 6
+    two = [(LAMP, "On", True), ("Kitchen Lamp", "On", True)]
+    assert rule_key(ctx, "hb_set_many", many(*two)) != rule_key(ctx, "hb_set_many", many(*two[::-1]))
+
+
+def test_an_always_answer_to_a_refused_unlock_does_not_unlock_later(hb):
+    _, ctx = hb
+    changes = many(("Front Door", "LockTargetState", 0), (LAMP, "On", True))
+    refused = rule_key(ctx, "hb_set_many", changes)
+    ctx.config["allow_unsecure_actions"] = True
+    assert rule_key(ctx, "hb_set_many", changes) != refused
+
+
+@pytest.mark.parametrize("name, args", [
+    ("hb_set", change(LAMP, "On", True)), ("hb_set_many", {"changes": [change(LAMP, "On", True)]}),
+])
+def test_a_slow_homebridge_is_given_up_on_before_hermes_gives_up_on_the_plugin(hb, monkeypatch, name, args):
+    fake, ctx = hb
+    assert approval.LOOKUP_SECONDS <= 20  # Hermes blocks every tool for a minute after 30 seconds
+    monkeypatch.setattr(approval, "LOOKUP_SECONDS", 0.2)
+    release = threading.Event()
+
+    def slow_list():
+        release.wait(10)
+        return 200, fake.services
+
+    fake.answers[("GET", "/api/accessories")] = slow_list
+    start = time.monotonic()
+    out = blocked(ctx, name, args)
+    assert time.monotonic() - start < 3
+    release.set()
+    assert "Nothing was written" in out["error"] and "0.2 seconds" in out["error"]
+    assert puts(fake) == []
+
+
+def test_an_unexpected_problem_is_a_refusal(hb):
+    fake, ctx = hb
+    _svc(fake, LAMP)["serviceCharacteristics"] = 5
+    for name, args in (("hb_set", change(LAMP, "On", True)), ("hb_set_many", many((LAMP, "On", True)))):
+        assert set(blocked(ctx, name, args)) == {"error"}
+
+
+@pytest.mark.parametrize("args", [
+    {}, {"accessory": LAMP}, {"accessory": 5, "characteristic": "On", "value": True},
+    {"changes": "x"}, {"changes": [5]}, {"changes": [{"accessory": LAMP}]},
+])
+def test_arguments_hermes_has_not_checked_yet_are_left_alone(hb, args):
+    _, ctx = hb
+    for name in ("hb_set", "hb_set_many"):
+        assert ctx.fire(tool_events.edit_args, name, args) is None
+
+
+def test_the_lookup_sees_the_profile_of_the_call(hb, monkeypatch):
+    """Hermes keeps the active profile in a context variable, which a new thread does not have."""
+    _, ctx = hb
+    profile = contextvars.ContextVar("profile", default=None)
+
+    class ProfileSecrets(FakeSecrets):
+        def get(self, name):
+            return super().get(name) if profile.get() == "home" else None
+
+    monkeypatch.setattr(sys.modules[__name__], "FakeSecrets", ProfileSecrets)
+    assert "error" in blocked(ctx, "hb_set", change(LAMP, "On", True))
+    profile.set("home")
+    assert card(ctx, "hb_set", change(LAMP, "On", True)) == "Set On to on: Living Room Lamp"
+
+
+@pytest.mark.parametrize("name", ["read_file", "terminal", *sorted(READING_TOOLS)])
+def test_other_tools_are_left_alone(hb, name):
+    fake, ctx = hb
+    assert ask(ctx, name, change(LAMP, "On", True)) == (change(LAMP, "On", True), None)
+    assert fake.requests == []
+
+
+def test_every_tool_only_reads_or_asks_first(hb):
+    """A new tool fails here until someone decides. One that writes needs the approval."""
+    _, ctx = hb
+    writes = {"hb_set": change(LAMP, "On", True), "hb_set_many": many((LAMP, "On", True))}
+    assert set(ctx.tools) == READING_TOOLS | set(writes)
+    for name, args in writes.items():
+        assert card(ctx, name, args) == "Set On to on: Living Room Lamp"
+
+
+def test_the_lookups_and_a_full_batch_fit_in_hermes_time_limit():
+    """Hermes ends a tool call after 420 seconds. Its clock runs during the two lookups before the
+    call, and stops while the user is asked (agent/tool_executor.py)."""
+    batch = sys.modules["hermes_homebridge.homebridge.batch"]
+    slowest_request = 100  # the highest timeout_seconds
+    assert 2 * approval.LOOKUP_SECONDS + batch.TIME_BUDGET_SECONDS + slowest_request <= 400
