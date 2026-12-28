@@ -217,7 +217,8 @@ You can approve a change once, for the session, or always. A session or always a
 
 Some Hermes settings skip the card. They apply to every tool, and the plugin cannot see them:
 
-- `/yolo`, `hermes --yolo`, `HERMES_YOLO_MODE` in the environment, and `approvals.mode` set to `off`
+- Approval mode `off` (`approvals.mode`). `manual` and `smart` both still ask.
+- YOLO mode: `/yolo` for one chat, or `hermes --yolo` and `HERMES_YOLO_MODE` for everything that Hermes process runs
 - `hermes -z`, which approves everything by itself
 - `approvals.cron_mode`, `approvals.single_query_mode` and `approvals.unattended_mode` set to `approve`, for scheduled jobs, `hermes chat -q`, and webhooks and other turns that no person started
 - `delegation.subagent_auto_approve` set to `true`, for subagents
